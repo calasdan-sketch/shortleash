@@ -170,17 +170,59 @@ def _prune(d: str) -> None:
             pass
 
 
-def spend_between(start: float, end: float, project: str | None = None,
-                  exclude: str | None = None) -> float:
-    """USD spent by every id (``exclude`` = one id left out) between two
-    epoch times, optionally only the runs of one project."""
+def _parse_line(raw: bytes):
+    try:
+        d = json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None
+    if (isinstance(d, dict) and isinstance(d.get("t"), (int, float))
+            and isinstance(d.get("c"), (int, float))
+            and not isinstance(d["c"], bool) and d["c"] == d["c"]
+            and 0 <= d["c"] < 1e12):
+        return d
+    return None
+
+
+def _quick_lines(path: str, start: float, end: float) -> list[dict]:
+    """For the common file -- born inside the window and last written inside
+    it -- the first and last lines are all that is needed (cost only grows),
+    so read just those instead of the whole file. [] means "use the full
+    read" (a session that crosses midnight, a damaged end, a long line)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 2048))
+            tail = f.read()
+    except OSError:
+        return []
+    nl = head.find(b"\n")
+    if nl < 0 or size <= 0 or not tail.endswith(b"\n"):
+        return []
+    first = _parse_line(head[:nl])
+    if first is None or first["t"] < start or first["t"] >= end:
+        return []
+    chunks = tail.split(b"\n")
+    if size > 2048:
+        chunks = chunks[1:]  # the first piece may be cut in the middle
+    last = [d for d in (_parse_line(c) for c in chunks if c.strip()) if d]
+    if not last or any(d["t"] >= end or d["t"] < start for d in last):
+        return []
+    return [first] + last
+
+
+def window_spend(start: float, end: float,
+                 exclude: str | None = None) -> list[tuple[str, float]]:
+    """[(project key, USD spent between start and end)] per run / session
+    that spent anything in the window."""
     d = ledger_dir()
     skip = run_id(exclude) + ".jsonl" if exclude is not None else None
-    total = 0.0
+    out: list[tuple[str, float]] = []
     try:
         names = os.listdir(d)
     except OSError:
-        return 0.0
+        return out
     for name in names:
         if not name.endswith(".jsonl") or name == skip:
             continue
@@ -190,10 +232,8 @@ def spend_between(start: float, end: float, project: str | None = None,
                 continue  # nothing was appended since the window began
         except OSError:
             continue
-        lines = _read_lines(full)
+        lines = _quick_lines(full, start, end) or _read_lines(full)
         if not lines:
-            continue
-        if project is not None and lines[-1].get("p") != project:
             continue
         before = 0.0
         upto = 0.0
@@ -202,8 +242,39 @@ def spend_between(start: float, end: float, project: str | None = None,
                 before = max(before, float(ln["c"]))
             if ln["t"] < end:
                 upto = max(upto, float(ln["c"]))
-        total += max(0.0, upto - before)
-    return total
+        spent = max(0.0, upto - before)
+        if spent > 0:
+            p = lines[-1].get("p")
+            out.append((p if isinstance(p, str) else "", spent))
+    return out
+
+
+def spend_between(start: float, end: float, project: str | None = None,
+                  exclude: str | None = None) -> float:
+    """USD spent by every id (``exclude`` = one id left out) between two
+    epoch times, optionally only the runs of one project."""
+    return sum(c for p, c in window_spend(start, end, exclude)
+               if project is None or p == project)
+
+
+def daily_summary(days: int = 1, now: float | None = None) -> list[dict]:
+    """Per local day, newest first: {"date", "total_usd", "sessions",
+    "projects": {key: usd}}. Days with no spend are included (zero)."""
+    now = time.time() if now is None else now
+    out = []
+    start, end = day_bounds(now)
+    for _ in range(max(1, days)):
+        rows = window_spend(start, end)
+        projects: dict[str, float] = {}
+        for p, c in rows:
+            projects[p] = projects.get(p, 0.0) + c
+        out.append({"date": time.strftime("%Y-%m-%d", time.localtime(start)),
+                    "total_usd": round(sum(projects.values()), 6),
+                    "sessions": len(rows),
+                    "projects": {k: round(v, 6) for k, v in sorted(
+                        projects.items(), key=lambda kv: -kv[1])}})
+        start, end = day_bounds(start - 3600)  # an hour into the day before
+    return out
 
 
 def today_spend(project: str | None = None, exclude: str | None = None,

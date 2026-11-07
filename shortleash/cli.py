@@ -27,6 +27,7 @@ from . import guard as guard_mod
 from . import hook as hook_mod
 from . import ledger as ledger_mod
 from . import pricing
+from . import textsafe
 from . import __version__
 
 DEFAULT_ANOMALY = 3.0
@@ -271,6 +272,51 @@ def _add_verify_parser(sub) -> None:
                         "ends anywhere else (records cut off the end).")
 
 
+def _add_spend_parser(sub) -> None:
+    s = sub.add_parser("spend", help="What the spend ledger holds: today's "
+                                     "total and per project (read only).")
+    s.add_argument("--days", type=int, default=1, metavar="N",
+                   help="How many local days to show, today first "
+                        "(1 to 90, default 1).")
+    s.add_argument("--json", action="store_true",
+                   help="Print JSON instead of text.")
+    s.add_argument("--daily-budget", type=float, default=None, metavar="USD",
+                   help="Also show how much of this cap today has used.")
+
+
+def _cmd_spend(args) -> int:
+    if not 1 <= args.days <= 90:
+        print("shortleash: error: --days must be between 1 and 90",
+              file=sys.stderr)
+        return 2
+    cap = args.daily_budget
+    if cap is not None and not (math.isfinite(cap) and cap >= 0):
+        print("shortleash: error: --daily-budget must be a finite number "
+              ">= 0", file=sys.stderr)
+        return 2
+    days = ledger_mod.daily_summary(args.days)
+    if args.json:
+        out = {"ledger": ledger_mod.ledger_dir(), "days": days}
+        if cap is not None:
+            out["daily_budget_usd"] = cap
+            out["today_remaining_usd"] = round(cap - days[0]["total_usd"], 6)
+        print(json.dumps(out, indent=2))
+        return 0
+    for i, d in enumerate(days):
+        line = (f"{d['date']}  ${d['total_usd']:.4f}  "
+                f"{d['sessions']} run(s)/session(s)")
+        if i == 0 and cap is not None:
+            line += (f"  ({d['total_usd'] / cap * 100:.0f}% of the "
+                     f"${cap:g} daily cap)" if cap > 0 else "  (cap is 0)")
+        print(line)
+        for key, usd in list(d["projects"].items())[:10]:
+            print(f"    ${usd:>10.4f}  {textsafe.safe(key) or '(no project)'}")
+    print("Estimates from each run's own telemetry, not a bill; only "
+          "runs and hook sessions that used --daily-budget / "
+          "--project-daily-budget are in the ledger.")
+    return 0
+
+
 def _add_cache_parser(sub) -> None:
     # A separate helper that happens to live in this package: it never
     # touches the leash, the receipt or the history.
@@ -306,6 +352,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_fleet_parser(sub)
     _add_hook_parser(sub)
     _add_verify_parser(sub)
+    _add_spend_parser(sub)
     _add_cache_parser(sub)
     return p
 
@@ -410,7 +457,7 @@ def _cmd_fleet(args) -> int:
                 f"{c['owner'] or '?'}  ({c['ttl_left']}s left)")
         if c["note"]:
             line += f"  — {c['note']}"
-        print(line)
+        print(textsafe.safe(line))
     return 0
 
 
@@ -470,7 +517,7 @@ def _cmd_verify(args) -> int:
     print(f"BROKEN: {len(res['problems'])} problem(s) in {args.path}",
           file=sys.stderr)
     for problem in res["problems"][:20]:
-        print(f"  {problem}", file=sys.stderr)
+        print(f"  {textsafe.safe(problem)}", file=sys.stderr)
     return 1
 
 
@@ -612,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
         return _print_command(_cmd_fleet, args)
     if args.cmd == "verify":
         return _print_command(_cmd_verify, args)
+    if args.cmd == "spend":
+        return _print_command(_cmd_spend, args)
     if args.cmd == "run":
         # A cap that is NaN or infinite compares False with everything: it
         # would never trip, yet the banner and the receipt would list it as

@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timezone
 
 from . import __version__
+from . import textsafe
 
 # Any argument whose NAME matches one of these (case-insensitive) gets its
 # VALUE replaced with *** in receipts. Matches --api-key, api_key=, -token,
@@ -392,7 +393,7 @@ def write_receipt(receipt: dict, path: str) -> None:
 
 def _md_cell(text) -> str:
     """One Markdown table cell: no pipes, no newlines, no markup, bounded."""
-    text = str(text)[:500]
+    text = textsafe.safe(str(text)[:500])
     # Text from the agent can reach a cell (an error message): no HTML, no
     # links, no table breakage -- it is shown as the plain text it is.
     for ch, esc in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"),

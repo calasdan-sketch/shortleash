@@ -54,6 +54,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -63,6 +64,7 @@ from . import ledger
 from . import loops
 from . import paths
 from . import pricing
+from . import textsafe
 
 #: Most bytes of hook input read from stdin (the event is small; never let
 #: a broken pipe of junk eat memory).
@@ -249,9 +251,21 @@ def advance(path: str, main: bool, state: "FileState | None" = None,
     persisted, so it is never counted twice."""
     state = state or FileState(fuzzy)
     try:
-        f = open(path, "rb")
-    except OSError:
-        return None
+        # O_NONBLOCK: a FIFO must not make us wait for a writer
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return None  # not written yet (asynchronous)
+    except OSError as e:
+        raise HookError(f"cannot read the transcript {path!r}: "
+                        f"{e.strerror or e}") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise HookError(f"the transcript {path!r} is not a regular file")
+        f = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
     changed = False
     with f:
         try:
@@ -400,6 +414,8 @@ def _entry_name(path: str) -> str:
 def _head_of(path: str) -> str:
     import hashlib
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return ""  # a FIFO or device would block; advance() reports it
         with open(path, "rb") as f:
             return hashlib.sha1(f.read(_HEAD)).hexdigest()
     except OSError:
@@ -655,11 +671,11 @@ def render(decision: dict) -> dict:
     out = {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": decision["decision"],
-        "permissionDecisionReason": decision["reason"],
+        "permissionDecisionReason": textsafe.safe(decision["reason"]),
     }}
     if decision.get("stop"):
         out["continue"] = False
-        out["stopReason"] = decision["reason"]
+        out["stopReason"] = textsafe.safe(decision["reason"])
     return out
 
 
@@ -673,7 +689,7 @@ def _log(event: dict, decision: dict, tally: SessionTally, table) -> None:
         "tool": str(event.get("tool_name") or "")[:200],
         "decision": decision["decision"],
         "stop": bool(decision.get("stop")),
-        "reason": decision["reason"],
+        "reason": textsafe.safe(decision["reason"]),
         "cost_usd": round(tally.cost(table), 6),
         "tokens": tally.tokens(),
         "subagent_spawns": len(tally.spawn_ids),
@@ -781,6 +797,11 @@ def _run_hook(args, stdin, stdout, stderr) -> int:
         stderr.write(f"shortleash hook: {e}\n")
         return 2 if args.fail_closed else 1
     day_spend = project_spend = None
+    if daily is None and pdaily is None:
+        try:  # no machine-wide cap here, but the spend is still recorded
+            _ledger_totals(event, tally, table, False, False)
+        except (OSError, ValueError):
+            pass
     if daily is not None or pdaily is not None:
         try:
             day_spend, project_spend = _ledger_totals(
@@ -824,7 +845,7 @@ def _run_hook(args, stdin, stdout, stderr) -> int:
     unpriced = tally.unpriced_models(table)
     if unpriced and decision["decision"] == "deny" and "budget" in decision["reason"]:
         decision["reason"] += (f" (models not in the pricing table, priced at "
-                               f"the fallback rate: {', '.join(unpriced)})")
+                               f"the fallback rate: {', '.join(textsafe.safe(m) for m in unpriced)})")
     _log(event, decision, tally, table)
     stdout.write(json.dumps(render(decision)) + "\n")
     stdout.flush()
@@ -849,6 +870,13 @@ def _ledger_totals(event: dict, tally: SessionTally, table, want_day: bool,
 # -- install -----------------------------------------------------------
 
 
+def _num(value: float) -> str:
+    """A float as the shortest text that reads back as the same number (the
+    ``:g`` format kept 6 digits: a $1234567 cap came out as 1.23457e+06)."""
+    text = repr(float(value))
+    return text[:-2] if text.endswith(".0") else text
+
+
 def hook_command(args, executable: str | None = None) -> str:
     """The command line Claude Code should run for the hook."""
     exe = shutil.which("shortleash") if executable is None else executable
@@ -867,7 +895,7 @@ def hook_command(args, executable: str | None = None) -> str:
                         ("--pricing", os.path.abspath(args.pricing)
                          if args.pricing else None)):
         if value is not None:
-            parts += [flag, f"{value:g}" if isinstance(value, float)
+            parts += [flag, _num(value) if isinstance(value, float)
                       else str(value)]
     if getattr(args, "loop_fuzzy", False):
         parts.append("--loop-fuzzy")
@@ -904,8 +932,29 @@ def _is_ours(entry) -> bool:
         return False
     for h in entry.get("hooks") or []:
         cmd = h.get("command") if isinstance(h, dict) else None
-        if isinstance(cmd, str) and "shortleash" in cmd and " hook" in cmd:
+        if isinstance(cmd, str) and _runs_our_hook(cmd):
             return True
+    return False
+
+
+def _runs_our_hook(cmd: str) -> bool:
+    """True for the command `hook install` writes: shortleash (or
+    ``python -m shortleash``) followed by the ``hook`` subcommand. Another
+    tool whose path merely contains "shortleash" is not ours."""
+    for posix in (True, False):  # either quoting style may have written it
+        try:
+            parts = shlex.split(cmd, posix=posix)
+        except ValueError:
+            parts = cmd.split()
+        names = [os.path.basename(p.strip('"\'').replace("\\", "/")).lower()
+                 for p in parts]
+        for i, n in enumerate(names[:-1]):
+            stem = n[:-4] if n.endswith(".exe") else n
+            if stem == "shortleash" and names[i + 1] == "hook":
+                return True
+            if n == "-m" and names[i + 1] == "shortleash" and \
+                    len(names) > i + 2 and names[i + 2] == "hook":
+                return True
     return False
 
 
@@ -948,6 +997,8 @@ def write_settings(path: str, command: str,
     atomic. Returns the backup's path, or None when there was no file."""
     settings: dict = {}
     backup = None
+    path = os.path.realpath(path)  # a symlinked settings file (dotfiles)
+    # is edited in place, not replaced by a regular file
     if os.path.exists(path):
         with open(path, "rb") as f:
             raw = f.read()

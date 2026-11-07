@@ -36,6 +36,8 @@ literal retries and short cycles, not every way to go round in circles.
 
 from __future__ import annotations
 
+from . import textsafe
+
 import hashlib
 import json
 import re
@@ -103,7 +105,7 @@ def fingerprint(name, tool_input, fuzzy: bool = False) -> str:
     the same input, whatever the key order. Never raises. ``fuzzy`` (see
     --loop-fuzzy) also ignores white space runs and numbers, so a retry that
     differs only by a timestamp, a port or a shifted line range matches."""
-    name = str(name or "?")[:80]
+    name = textsafe.safe(str(name or "?")[:80])
     return f"{name}#{_digest(tool_input, 'input' if fuzzy else None)}"
 
 

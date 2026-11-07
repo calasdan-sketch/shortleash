@@ -72,6 +72,7 @@ from . import ledger
 from . import loops
 from . import pricing
 from . import proctree
+from . import textsafe
 from . import receipt as receipt_mod
 
 BREACH_EXIT_CODE = 124
@@ -129,6 +130,10 @@ ECHO_QUEUE_LIMIT = 4 * 1024 * 1024
 #: The end of a run waits for the echo thread to flush its queue for as long
 #: as lines keep going out, and gives up after this many seconds without one.
 ECHO_STALL_SECONDS = 2.0
+
+
+#: Longest line of the agent's output that is parsed (characters).
+MAX_LINE_CHARS = 16 * 1024 * 1024
 
 
 class _EchoPump:
@@ -242,7 +247,9 @@ def _say(text: str) -> None:
     verdict is in the receipt file and the exit code -- losing the summary
     must not turn into a traceback."""
     try:
-        sys.stderr.write(text)
+        # text may carry the agent's words (tool or model name, an error):
+        # no terminal control or bidi character gets through
+        sys.stderr.write(textsafe.safe(text, keep_newlines=True))
         sys.stderr.flush()
     except (OSError, ValueError, AttributeError):
         pass
@@ -445,6 +452,7 @@ class Guard:
         self.echo = True
         self._pump: _EchoPump | None = None
         self.warnings: list[str] = []
+        self.long_lines = 0
         self.proc: subprocess.Popen | None = None
         self.job = None
         self.started_at = 0.0
@@ -725,10 +733,19 @@ class Guard:
         every other run and session spent today. The directory is re-read at
         most once a second; in between, the last total of the others is
         used with this run's live cost."""
-        if self.daily_budget is None and self.project_daily_budget is None:
-            return None
         cost = self.estimated_cost()
         now = time.monotonic()
+        if self.daily_budget is None and self.project_daily_budget is None:
+            # No machine-wide cap on THIS run, but its spend still goes in
+            # the ledger so a run that has one (and `shortleash spend`) can
+            # see it. Best effort; at most every 5 seconds.
+            if now - self._ledger_checked >= 5.0 and self.ledger_project:
+                self._ledger_checked = now
+                try:
+                    ledger.record(self.ledger_id, cost, self.ledger_project)
+                except OSError:
+                    pass
+            return None
         if now - self._ledger_checked >= 1.0:
             self._ledger_checked = now
             try:
@@ -828,8 +845,19 @@ class Guard:
 
     def _monitor_stdout(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
-        for line in self.proc.stdout:
+        stream = self.proc.stdout
+        while True:
+            line = stream.readline(MAX_LINE_CHARS)
+            if not line:
+                break
             self._last_output = time.monotonic()
+            if len(line) >= MAX_LINE_CHARS and not line.endswith("\n"):
+                # an endless line (no newline in sight): never hold it, it
+                # is not telemetry. Pass it on in pieces and skip the rest.
+                if self._pump is not None and self.echo:
+                    self._pump.put(line)
+                self._skip_rest_of_line(stream)
+                continue
             # Hand the line to the echo thread first (it never waits), then
             # parse: nothing about our stdout may delay a cap check.
             pump = self._pump
@@ -856,6 +884,26 @@ class Guard:
                 break
             if self.breached:
                 break
+
+    def _skip_rest_of_line(self, stream) -> None:
+        with self._lock:
+            self.long_lines += 1
+            note = (f"{self.long_lines} line(s) of the agent's output were "
+                    f"longer than {MAX_LINE_CHARS // (1 << 20)} million "
+                    f"characters and were not parsed (they hold no usable "
+                    f"telemetry)")
+            self.warnings = [w for w in self.warnings
+                             if "were not parsed (they hold" not in w]
+            self.warnings.append(note)
+        while True:
+            rest = stream.readline(MAX_LINE_CHARS)
+            self._last_output = time.monotonic()
+            if not rest or rest.endswith("\n"):
+                return
+            if self.breached:
+                return
+            if self._pump is not None and self.echo:
+                self._pump.put(rest)
 
     def _handle_obs(self, obs: dict) -> dict:
         """Process one parsed observation. Returns the obs; trips on breach."""
@@ -1574,15 +1622,13 @@ class Guard:
             approval=self.approval,
             ledger_info=self.ledger_info,
         )
-        if (self.daily_budget is not None
-                or self.project_daily_budget is not None):
-            # leave the true final figure in the ledger for the next run
-            try:
-                if rec.get("cost_usd") is not None:
-                    ledger.record(self.ledger_id, rec["cost_usd"],
-                                  self.ledger_project)
-            except OSError:
-                pass
+        # leave the true final figure in the ledger for the next run
+        try:
+            if rec.get("cost_usd") is not None and self.ledger_project:
+                ledger.record(self.ledger_id, rec["cost_usd"],
+                              self.ledger_project)
+        except OSError:
+            pass
         show = not self.quiet
         # Learn from every run that produced telemetry (breached runs are
         # excluded from baselines; telemetry-less runs say nothing about
