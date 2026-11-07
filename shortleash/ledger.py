@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import time
 
 from . import paths
@@ -46,6 +47,33 @@ LEDGER_DIR = "ledger"
 MIN_STEP = 0.005
 #: Files older than this many days are removed when the ledger is written.
 KEEP_DAYS = 45
+#: A ledger file bigger than this is read only up to here (a runaway or a
+#: planted file must not eat memory); real ones are a few KB.
+MAX_FILE = 32 * 1024 * 1024
+#: Longest project key kept (the rest is cut).
+MAX_PROJECT = 200
+
+
+def _open_regular(path: str):
+    """The file opened for binary reading, or None when it is missing,
+    unreadable or not a regular file (a FIFO or /dev/zero behind a symlink
+    would block or never end). Never blocks."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
 
 
 def ledger_dir() -> str:
@@ -82,22 +110,16 @@ def day_bounds(now: float | None = None) -> tuple[float, float]:
 
 def _read_lines(path: str) -> list[dict]:
     out = []
-    try:
-        with open(path, "rb") as f:
-            data = f.read()
-    except OSError:
+    f = _open_regular(path)
+    if f is None:
         return out
+    with f:
+        data = f.read(MAX_FILE)
     for raw in data.split(b"\n"):
         if not raw.strip():
             continue
-        try:
-            d = json.loads(raw.decode("utf-8", "replace"))
-        except (ValueError, RecursionError):
-            continue  # a half-written line
-        if (isinstance(d, dict) and isinstance(d.get("t"), (int, float))
-                and isinstance(d.get("c"), (int, float))
-                and not isinstance(d["c"], bool) and d["c"] == d["c"]
-                and 0 <= d["c"] < 1e12):
+        d = _parse_line(raw)  # None: a half-written or foreign line
+        if d is not None:
             out.append(d)
     return out
 
@@ -105,8 +127,11 @@ def _read_lines(path: str) -> list[dict]:
 def _last_cost(path: str) -> float | None:
     """The cumulative cost of the last whole line of a ledger file, reading
     only its end."""
+    f = _open_regular(path)
+    if f is None:
+        return None
     try:
-        with open(path, "rb") as f:
+        with f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 1024))
@@ -179,6 +204,8 @@ def _parse_line(raw: bytes):
             and isinstance(d.get("c"), (int, float))
             and not isinstance(d["c"], bool) and d["c"] == d["c"]
             and 0 <= d["c"] < 1e12):
+        if isinstance(d.get("p"), str) and len(d["p"]) > MAX_PROJECT:
+            d["p"] = d["p"][:MAX_PROJECT]
         return d
     return None
 
@@ -188,8 +215,11 @@ def _quick_lines(path: str, start: float, end: float) -> list[dict]:
     it -- the first and last lines are all that is needed (cost only grows),
     so read just those instead of the whole file. [] means "use the full
     read" (a session that crosses midnight, a damaged end, a long line)."""
+    f = _open_regular(path)
+    if f is None:
+        return []
     try:
-        with open(path, "rb") as f:
+        with f:
             head = f.read(4096)
             f.seek(0, os.SEEK_END)
             size = f.tell()

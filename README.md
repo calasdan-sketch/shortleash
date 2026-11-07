@@ -55,7 +55,12 @@ mentions no dollar budget or loop detection;
 [Portkey](https://portkey.ai/docs/product/ai-gateway/virtual-keys/budget-limits)
 has USD and token budgets with weekly / monthly resets, on its Enterprise plan
 and for select Pro customers; Langfuse and AgentOps track and alert.
-Helicone was not checked.
+Helicone was not checked. Re-read 2026-11-07: AgentBudget's PyPI page (0.4.0,
+30 May 2026) adds parent-to-child session sub-budgets, which ShortLeash does
+not have (its caps are per run, per day and per project); the page lists no
+daily cap, approvals, CLI or Claude Code integration. Claude Code's hooks page
+lists `allow` / `deny` / `ask` / `defer` for `PreToolUse`; `defer` was not
+tried here.
 
 ## Why
 
@@ -191,7 +196,9 @@ shortleash hook install --daily-budget 25 --project-daily-budget 10 \
 ```
 
 Every run and session appends its cumulative cost to its own file under
-`<state>/ledger/` (one short line per $0.005 of growth; nothing is ever
+`<state>/ledger/` — also one started **without** a daily cap, so a run that
+has one sees it (the ledger holds a cost, a time and the project's directory
+key, never a prompt or a command; files older than 45 days are removed) (one short line per $0.005 of growth; nothing is ever
 rewritten, so concurrent agents cannot lose each other's writes and no lock
 is needed). Today's spend is the sum over those files; a session that crosses
 midnight is split between the days. `--project-daily-budget` counts only the
@@ -214,6 +221,13 @@ not a defence against an agent that deletes the ledger. With only a final
 The receipt carries `ledger` (`day_spend_usd`, `project_spend_usd` and the
 caps).
 
+`shortleash spend [--days N] [--daily-budget USD] [--json]` reads the ledger
+(read only): the local day's total, how many runs and sessions, and the
+spend per project, for the last N days (1 to 90). A cap check reads only the
+first and last line of a file that began and ended today, instead of every
+line (about 2.4 to 3.7 times faster in *Benchmarks*), and ignores anything in
+the ledger directory that is not a regular file.
+
 ### Receipts an auditor can verify (`--chain`, `shortleash verify`)
 
 ```bash
@@ -221,6 +235,7 @@ shortleash run --chain ~/receipts.jsonl --budget 2 -- claude -p "..."
 shortleash verify ~/receipts.jsonl
 # OK: 14 record(s), head 7837f7da... -- write the head down
 shortleash verify ~/receipts.jsonl --expect-head 7837f7da...
+shortleash verify ~/receipts.jsonl --json     # machine-readable, same exit code
 ```
 
 `--chain PATH` appends the (secret-scrubbed) receipt to a JSON-lines log in
@@ -298,7 +313,12 @@ reason, cost, tokens — never the tool's input. Input it cannot use (not
 JSON, nested too deeply, no `transcript_path`) or any internal error is
 reported and the call goes ahead (exit `1`, a non-blocking hook error),
 unless you add `--fail-closed` (exit `2`: the call is blocked). A transcript
-line that cannot be parsed is skipped, never a crash. A `--pricing` file
+line that cannot be parsed is skipped, never a crash. A transcript that
+exists but cannot be read — a directory, a FIFO or device, a permission error —
+is an error (exit `2` with `--fail-closed`, else `1`), not "nothing spent";
+a transcript that does not exist yet is the normal first call. It is opened
+without blocking, so a FIFO cannot hang the hook (before this it did, and
+`/dev/zero` was read forever). A `--pricing` file
 that cannot be loaded does **not** switch the caps off: the built-in table
 is used and the warning is added to the decision's reason (or shown once per
 session as a `systemMessage`); `hook install` writes the pricing path as an
@@ -780,6 +800,16 @@ malformed field.
 
 ## Trust boundary
 
+Text that comes from the agent (a tool name, a model name, an error message)
+is shown with every control, bidi and invisible format character replaced by a
+visible `\x1b` / `\u202e` escape — on stderr, in the Markdown receipt, in the
+hook's reasons and log, in `fleet list`, `verify` and `spend`. The agent's own
+output echoed to your stdout is not touched (it is the agent's output). A
+line of that output longer than 16 million characters is passed on but never
+held or parsed, and the receipt counts it (before, a 300 MB line took 1.2 GB
+of memory; now about 120 MB). A usage event that long would be a malformed
+event anyway; the agent can still hide spend by not reporting it.
+
 Be honest about what the guard can and can't see:
 
 - **Token, budget, spawn, and anomaly caps all depend on the child
@@ -833,7 +863,7 @@ exit `2`. (Before 0.1.2 the first and the last were a traceback and exit `1`.)
 
 ## Benchmarks
 
-Three scripts under `bench/` anyone can re-run; each builds its own synthetic
+Four scripts under `bench/` anyone can re-run; each builds its own synthetic
 data in a temp directory (no real transcripts, no network, no API calls).
 Numbers below: one 2-core Linux VM, Python 3.13, 2026-11-07; yours will differ,
 the ratios should not.
@@ -852,6 +882,22 @@ The first call on a session (nothing cached yet) is not faster: 0.9 s and
 2.4 s here. (On a real Claude Code session of that shape the full read took
 5.7 s per call on the same machine, which is why this matters: the hook's
 default timeout is 600 s but `--fail-closed` installs a 60 s one.)
+
+**Ledger read** (`python3 bench/bench_ledger.py --sessions 1500 --lines 150`):
+what a `--daily-budget` check costs as the day's sessions pile up, one full
+read of every file (0.3.0 earlier build) against the first-and-last-line read.
+Measured on a machine that other jobs were also using (load average 12 on 2
+cores), so only the ratio means anything:
+
+| today's ledger | full read | first and last line |
+|---|---|---|
+| 200 sessions x 150 lines | 135 ms | 57 ms |
+| 1500 sessions x 150 lines | 2270 ms | 616 ms |
+
+The hook benchmark was re-run on that loaded machine for the commit before and
+after these changes: 549 ms against 524 ms for 40 MB (the 115 ms above is from
+an idle machine); the hook now also appends to the ledger once per call, which
+is one small write.
 
 **Processes left behind** (`python3 bench/bench_orphans.py`, Linux): a fake
 agent leaves three sleepers, one in its process group, one that called
@@ -897,6 +943,15 @@ at a temp dir). The Windows shim resolution and the cmd.exe refusal list
 are unit-tested with a fake shim directory on every platform.
 
 ## Scope / limits (v0.3.0)
+
+- **Expert round 8 (this build):** all of it was run on Linux only (Python
+  3.13). Not run: the Windows retry of a transcript that is briefly locked, a
+  real Claude Code hook with a FIFO, the ledger on a network file system. Its
+  quick read assumes a session's cost only grows (the writer only appends a
+  higher figure); a file written otherwise is still read in full when it
+  crosses midnight. The ledger now holds every run and hook session, so a
+  long session first seen by the hook counts in full on that day (the
+  over-count noted above, now for everyone, not only for daily-cap users).
 
 - **What 0.3.0 was run on:** Linux only, Python 3.13, 2 cores. The hook's
   incremental tally was also checked against the figures of one real Claude

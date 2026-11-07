@@ -267,6 +267,10 @@ def _add_verify_parser(sub) -> None:
                    help="Environment variable holding the secret the chain "
                         "was signed with (default SHORTLEASH_CHAIN_KEY when "
                         "set); every record's MAC must then check out.")
+    v.add_argument("--json", action="store_true",
+                   help="Print the result as JSON on stdout (ok, records, "
+                        "head, mac_checked, problems); the exit code is "
+                        "unchanged.")
     v.add_argument("--expect-head", type=str, default=None, metavar="HASH",
                    help="The head hash you wrote down: fails when the chain "
                         "ends anywhere else (records cut off the end).")
@@ -311,9 +315,9 @@ def _cmd_spend(args) -> int:
         print(line)
         for key, usd in list(d["projects"].items())[:10]:
             print(f"    ${usd:>10.4f}  {textsafe.safe(key) or '(no project)'}")
-    print("Estimates from each run's own telemetry, not a bill; only "
-          "runs and hook sessions that used --daily-budget / "
-          "--project-daily-budget are in the ledger.")
+    print("Estimates from each run's own telemetry, not a bill. Runs and "
+          "hook sessions started before 0.3.1 are only here if they used "
+          "--daily-budget / --project-daily-budget.")
     return 0
 
 
@@ -506,6 +510,10 @@ def _cmd_verify(args) -> int:
         print(f"shortleash: error: {err}", file=sys.stderr)
         return 2
     res = chain_mod.verify(args.path, key, args.expect_head)
+    if getattr(args, "json", False):
+        print(json.dumps({**res, "problems": [textsafe.safe(x)
+                                              for x in res["problems"]]}))
+        return 0 if res["ok"] else 1
     if res["ok"]:
         print(f"OK: {res['records']} record(s), head {res['head']}"
               + (f", {res['mac_checked']} MAC(s) checked" if key

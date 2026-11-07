@@ -250,15 +250,26 @@ def advance(path: str, main: bool, state: "FileState | None" = None,
     landed: it is counted in the *effective* state (a copy) but not
     persisted, so it is never counted twice."""
     state = state or FileState(fuzzy)
-    try:
-        # O_NONBLOCK: a FIFO must not make us wait for a writer
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-                     | getattr(os, "O_BINARY", 0))
-    except FileNotFoundError:
-        return None  # not written yet (asynchronous)
-    except OSError as e:
-        raise HookError(f"cannot read the transcript {path!r}: "
-                        f"{e.strerror or e}") from None
+    fd = None
+    for attempt in range(4):
+        try:
+            # O_NONBLOCK: a FIFO must not make us wait for a writer
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                         | getattr(os, "O_BINARY", 0))
+            break
+        except FileNotFoundError:
+            return None  # not written yet (asynchronous)
+        except PermissionError as e:
+            # on Windows a file another process is writing can be refused
+            # for a moment: look again before calling it unreadable
+            if os.name == "nt" and attempt < 3:
+                time.sleep(0.05)
+                continue
+            raise HookError(f"cannot read the transcript {path!r}: "
+                            f"{e.strerror or e}") from None
+        except OSError as e:
+            raise HookError(f"cannot read the transcript {path!r}: "
+                            f"{e.strerror or e}") from None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise HookError(f"the transcript {path!r} is not a regular file")
@@ -391,7 +402,7 @@ def main_transcript(transcript_path: str) -> str:
 # -- the cache: a session is not re-read from byte 0 on every tool call --
 
 CACHE_DIR = "hook-cache"
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: tool names stored terminal-safe
 _HEAD = 256            # bytes of a file's start kept to notice a replacement
 _CACHE_KEEP_DAYS = 14
 

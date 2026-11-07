@@ -2,6 +2,36 @@
 
 ## 0.3.0 — unreleased
 
+Expert round 8 (FinOps auditor, attacker, performance engineer, terminal/UI
+security tester, Windows engineer, a first-time reader; then the same panel on
+the new code). Fixed:
+- Terminal control and bidi characters from the agent (tool / model name)
+  reached stderr, the Markdown receipt, hook reasons, `fleet list`: now
+  escaped (`textsafe.py`).
+- The hook hung on a FIFO or `/dev/zero` as transcript and took a directory
+  or unreadable file for "no spend": non-regular or unreadable is now an
+  error (fail-closed aware); opened non-blocking.
+- `run` held an endless output line in memory (300 MB line, 1.2 GB RSS): lines
+  over 16M characters are passed on but not held; the receipt counts them.
+- `hook install`: a symlinked settings file is edited in place; only a command
+  that really runs `shortleash hook` is replaced (a foreign
+  `.../shortleash-notes/x hook` was); budgets keep all digits (`1234567` was
+  written as `1.23457e+06`).
+- Ledger: ignores symlinks to devices, directories, huge or junk files and
+  cuts project keys at 200 characters (a symlink to `/dev/zero` hung the
+  daily-cap check).
+Added:
+- Runs and hook sessions are recorded in the ledger even without a daily
+  cap, so a run with one sees them.
+- `shortleash spend [--days N] [--daily-budget USD] [--json]`;
+  `shortleash verify --json`; `bench/bench_ledger.py`.
+- Ledger cap check reads only the first and last line of files that began and
+  ended today (2.4 to 3.7 times faster on a loaded machine).
+- Hook cache version 2.
+Known: Windows retry and the other items in README *Scope / limits* were not
+run. An unrelated approval-gate test (`test_synapse1`) failed once on a
+heavily loaded machine and passed on the rerun.
+
 Found by putting the tool in front of FinOps, process-supervision, reliability
 and agent-safety testers (and a first-time user reading only the README); the
 numbers are from `bench/` and can be re-run.

@@ -71,6 +71,24 @@ class TestTextSafe(unittest.TestCase):
         self.assertEqual(_bad_chars(json.dumps(out, ensure_ascii=False)), [])
 
 
+class TestVerifyJson(unittest.TestCase):
+    def test_json_output_and_exit_code(self):
+        from shortleash import chain
+        path = os.path.join(tempfile.mkdtemp(), "c.jsonl")
+        head = chain.append(path, {"a": 1})
+        chain.append(path, {"a": 2})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = cli.main(["verify", path, "--json"])
+        data = json.loads(out.getvalue())
+        self.assertEqual((rc, data["ok"], data["records"]), (0, True, 2))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = cli.main(["verify", path, "--json", "--expect-head", head])
+        self.assertEqual(rc, 1)
+        self.assertFalse(json.loads(out.getvalue())["ok"])
+
+
 class TestHookTranscriptKinds(unittest.TestCase):
     def _call(self, path, *flags):
         ev = {"tool_name": "Bash", "session_id": "s", "tool_input": {},
@@ -224,6 +242,22 @@ class TestLedger(unittest.TestCase):
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["spend", "--days", "0"]), 2)
             self.assertEqual(cli.main(["spend", "--daily-budget", "nan"]), 2)
+
+    @unittest.skipIf(not os.path.exists("/dev/zero") or os.name == "nt",
+                     "needs /dev/zero symlinks")
+    def test_special_and_hostile_files_are_ignored(self):
+        d = ledger.ledger_dir()
+        os.makedirs(d, exist_ok=True)
+        os.symlink("/dev/zero", os.path.join(d, "zero.jsonl"))
+        os.mkdir(os.path.join(d, "dir.jsonl"))
+        with open(os.path.join(d, "big.jsonl"), "w") as f:
+            f.write(json.dumps({"t": time.time(), "c": 1.5,
+                                "p": "x" * 100000}) + "\n")
+        with open(os.path.join(d, "junk.jsonl"), "wb") as f:
+            f.write(os.urandom(5000))
+        rows = ledger.window_spend(*ledger.day_bounds())
+        self.assertEqual([round(c, 3) for _, c in rows], [1.5])
+        self.assertLessEqual(len(rows[0][0]), ledger.MAX_PROJECT)
 
     def test_run_without_a_cap_is_still_recorded(self):
         agent = ("import json\nprint(json.dumps({'type':'result',"
