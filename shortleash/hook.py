@@ -468,7 +468,7 @@ def _save_entry(directory: str, path: str, e: dict) -> None:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(blob)
-            os.replace(tmp, os.path.join(directory, _entry_name(path)))
+            paths.replace_retry(tmp, os.path.join(directory, _entry_name(path)))
         except BaseException:
             try:
                 os.remove(tmp)
@@ -1030,7 +1030,7 @@ def write_settings(path: str, command: str,
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2)
             f.write("\n")
-        os.replace(tmp, path)
+        paths.replace_retry(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)

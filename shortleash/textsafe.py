@@ -11,6 +11,7 @@ visible ``\\xNN`` / ``\\uNNNN`` escape. Newline and tab are kept only when
 
 from __future__ import annotations
 
+import codecs
 import unicodedata
 
 
@@ -36,3 +37,52 @@ def safe(text, keep_newlines: bool = False) -> str:
         else:
             out.append(ch)
     return "".join(out)
+
+
+# What our own decoration becomes on a console that cannot show it (a Windows
+# cp1252 pipe, an ASCII locale). Anything else unencodable becomes "?".
+_ASCII_LOOKALIKES = {
+    "\u2500": "-", "\u2501": "-", "\u2014": "-", "\u2013": "-",
+    "\u2713": "ok", "\u2717": "x", "\u2192": "->", "\u2026": "...",
+    "\u00b7": ".", "\u00d7": "x", "\u2018": "'", "\u2019": "'",
+    "\u201c": '"', "\u201d": '"', "\u2265": ">=", "\u2264": "<=",
+}
+
+
+def _console_fallback(exc):
+    if not isinstance(exc, UnicodeEncodeError):
+        raise exc
+    chunk = exc.object[exc.start:exc.end]
+    return "".join(_ASCII_LOOKALIKES.get(ch, "?") for ch in chunk), exc.end
+
+
+codecs.register_error("shortleash-console", _console_fallback)
+
+
+def harden_stream(stream, own_symbols: bool = False) -> bool:
+    """Make `stream` print an ASCII lookalike (or ``?``) for a character its
+    encoding lacks, instead of raising or printing ``\\u2713``. Only a stream
+    that really cannot show our own symbols is touched. A lenient handler the
+    user chose is kept, except ``backslashreplace`` on a stream we print our
+    own decoration to (``own_symbols``: stderr, where it is only the default).
+    True if changed."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    encoding = getattr(stream, "encoding", None)
+    if reconfigure is None or not encoding:
+        return False
+    errors = getattr(stream, "errors", None)
+    if errors not in ("strict", "surrogateescape") and not (
+            own_symbols and errors == "backslashreplace"):
+        return False
+    try:
+        "\u2713\u2500".encode(encoding)
+        return False
+    except UnicodeEncodeError:
+        pass
+    except LookupError:
+        return False
+    try:
+        reconfigure(errors="shortleash-console")
+    except (OSError, ValueError):
+        return False
+    return True

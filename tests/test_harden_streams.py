@@ -26,7 +26,7 @@ class TestHardenStreams(unittest.TestCase):
                 cli_mod._harden_streams()
             stream.write("\u2717 mark \u2192 arrow")
             stream.flush()
-            self.assertEqual(raw.getvalue(), b"? mark ? arrow", errors)
+            self.assertEqual(raw.getvalue(), b"x mark -> arrow", errors)
 
     def test_a_lenient_handler_chosen_by_the_user_is_left_alone(self):
         raw, stream = self._text_stream("backslashreplace")

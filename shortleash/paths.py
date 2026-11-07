@@ -10,6 +10,7 @@ is set after the module was imported.
 from __future__ import annotations
 
 import os
+import time
 
 STATE_ENV = "SHORTLEASH_HOME"
 
@@ -27,3 +28,19 @@ def history_path() -> str:
 
 def fleet_db_path() -> str:
     return os.path.join(state_dir(), "fleet.db")
+
+
+def replace_retry(src: str, dst: str, attempts: int = 5,
+                  delay: float = 0.05) -> None:
+    """os.replace that waits a moment when Windows refuses it with
+    PermissionError because another process (an antivirus scanner, a second
+    hook, an editor) holds the target open. Same call everywhere else; the
+    last error is raised if the target stays busy. Not run on Windows."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or i == attempts - 1:
+                raise
+            time.sleep(delay * (i + 1))

@@ -38,7 +38,9 @@ def _harden_streams() -> None:
     agent's output (Windows cp1252 consoles, piped output under odd
     locales). Python's stderr already replaces unencodable characters;
     make stdout do the same instead of raising UnicodeEncodeError."""
-    for stream in (sys.stdout, sys.stderr):
+    for stream, own in ((sys.stdout, False), (sys.stderr, True)):
+        if textsafe.harden_stream(stream, own):
+            continue  # cannot show our symbols: ASCII lookalikes, never a crash
         reconfigure = getattr(stream, "reconfigure", None)
         # Both handlers raise UnicodeEncodeError on a character the code
         # page lacks: "strict" (the default) and "surrogateescape" (what a
@@ -316,9 +318,51 @@ def _cmd_spend(args) -> int:
         for key, usd in list(d["projects"].items())[:10]:
             print(f"    ${usd:>10.4f}  {textsafe.safe(key) or '(no project)'}")
     print("Estimates from each run's own telemetry, not a bill. Runs and "
-          "hook sessions started before 0.3.1 are only here if they used "
-          "--daily-budget / --project-daily-budget.")
+          "hook sessions from before the ledger recorded every run are only "
+          "here if they used --daily-budget / --project-daily-budget.")
     return 0
+
+
+def _add_demo_parser(sub) -> None:
+    d = sub.add_parser(
+        "demo", help="Watch the leash stop a fake runaway agent (free: no "
+                     "model, no network, nothing recorded).")
+    d.add_argument("scenario", nargs="?", default="loop",
+                   choices=("loop", "budget"),
+                   help="loop: the agent repeats one call (default); "
+                        "budget: the agent overspends.")
+
+
+def _cmd_demo(args) -> int:
+    """Run the bundled fake agent under the leash. State goes to a throw-away
+    directory, so the demo never lands in the user's history, ledger or
+    anomaly baselines."""
+    import tempfile
+    agent = [sys.executable, "-m", "shortleash._demo_agent"]
+    if args.scenario == "budget":
+        guards = ["--budget", "0.05"]
+    else:
+        guards = ["--budget", "2", "--max-repeats", "4"]
+    print("shortleash demo: a fake agent that never stops, under the leash. "
+          "No model is called and nothing is spent.", file=sys.stderr)
+    old = os.environ.get("SHORTLEASH_HOME")
+    with tempfile.TemporaryDirectory(prefix="shortleash-demo-") as tmp:
+        os.environ["SHORTLEASH_HOME"] = os.path.join(tmp, "state")
+        try:
+            rc = main(["run", *guards, "--"] + agent)
+        finally:
+            if old is None:
+                os.environ.pop("SHORTLEASH_HOME", None)
+            else:
+                os.environ["SHORTLEASH_HOME"] = old
+    if rc == 124:
+        print("shortleash demo: the leash killed the fake agent (that is the "
+              "point). Next: shortleash run --budget 2 -- <your agent "
+              "command>", file=sys.stderr)
+        return 0
+    print(f"shortleash demo: unexpected end (exit code {rc}); the leash "
+          f"should have stopped the fake agent.", file=sys.stderr)
+    return rc or 1
 
 
 def _add_cache_parser(sub) -> None:
@@ -351,13 +395,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--version", action="version",
                    version=f"%(prog)s {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
     _add_run_parser(sub)
     _add_fleet_parser(sub)
     _add_hook_parser(sub)
     _add_verify_parser(sub)
     _add_spend_parser(sub)
     _add_cache_parser(sub)
+    _add_demo_parser(sub)
     return p
 
 
@@ -656,6 +701,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if args.cmd is None:
+        parser.print_help(sys.stderr)
+        print("\nshortleash: error: no command given. Try: shortleash demo "
+              "(free), or shortleash run --budget 2 -- <command>",
+              file=sys.stderr)
+        return 2
+    if args.cmd == "demo":
+        return _print_command(_cmd_demo, args)
     if args.cmd == "cache":
         return _print_command(_cmd_cache, args)
     if args.cmd == "hook":

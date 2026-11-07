@@ -2,6 +2,27 @@
 
 ## 0.3.0 — unreleased
 
+Round 9 ("the stranger's first hour": a first-time user, a packaging engineer,
+a supply-chain reviewer, a hostile-input fuzzer, a Windows reviewer, a
+competitor check; then the same panel on the new code). Details, scores and
+what was not tested: `docs/ROUND4.md`. Added:
+- `shortleash demo [loop|budget]`: runs a bundled fake agent under the leash
+  so a pip-installed user can see a kill for free. State goes to a throw-away
+  directory, so nothing reaches the user's history or ledger.
+- Package metadata: author, a Changelog link; `CHANGELOG.md` is in the sdist.
+Fixed:
+- A console that cannot show the receipt's symbols (Windows cp1252 pipe,
+  ASCII locale) printed `\u2500` fifty times and `\u2713`; stderr now gets
+  ASCII lookalikes (`-`, `ok`, `->`) and `?` for anything else.
+- `shortleash` with no command said "the following arguments are required:
+  cmd"; it now prints the help and a one-line hint (exit 2).
+- `shortleash spend` mentioned a version (0.3.1) that does not exist.
+- `hook install --write` and the hook cache retry `os.replace` when Windows
+  refuses it because the target is held open (not run on Windows).
+Checked, nothing to fix: 20000 random JSON lines through the event parser and
+150 through the hook gave no exception; the built wheel installs and runs in a
+fresh environment; sdist and wheel pass `twine check --strict`.
+
 Expert round 8 (FinOps auditor, attacker, performance engineer, terminal/UI
 security tester, Windows engineer, a first-time reader; then the same panel on
 the new code). Fixed:

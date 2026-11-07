@@ -11,6 +11,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Calas Automations Inc." }]
 keywords = ["claude-code", "agents", "budget", "circuit-breaker", "guardrails", "subprocess"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -29,6 +30,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/calasdan-sketch/shortleash"
 Issues = "https://github.com/calasdan-sketch/shortleash/issues"
+Changelog = "https://github.com/calasdan-sketch/shortleash/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = {attr = "shortleash.__version__"}

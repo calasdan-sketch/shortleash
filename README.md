@@ -26,9 +26,11 @@ $ shortleash run --budget 2 --ask-over 1 --max-repeats 4 --idle-timeout 300 -- \
   STOPPED:   approval refused: estimated $1.0012 > $1.00 approval threshold (--ask-over); a human refused to let it continue
 ```
 
-(An illustration of the output format; the figures are made up. Try it for
-free with the fake agent: `python3 -m shortleash run --budget 2 --max-repeats
-4 -- python3 sim/runaway.py` stops on a loop of identical `Task` calls.)
+(An illustration of the output format; the figures are made up. See the real
+thing for free: `shortleash demo` runs a fake agent that repeats one call and
+stops it on the loop; `shortleash demo budget` stops it on a $0.05 budget. No
+model is called, nothing is spent and nothing is written to your state
+directory.)
 
 ## How it compares
 
@@ -76,11 +78,17 @@ Zero dependencies — Python 3.10+ stdlib only.
 
 ```bash
 pip install git+https://github.com/calasdan-sketch/shortleash
+shortleash --version        # shortleash 0.3.0
+shortleash demo             # free: watch it stop a fake runaway agent
 shortleash run --budget 2.00 -- <command>
 
 # or, from a checkout, without installing:
 python3 -m shortleash run --budget 2.00 -- <command>
 ```
+
+PyPI (checked 2026-11-07) lists only `shortleash` 0.1.0, which is much older
+than this README (no hook, ledger, loop guard or `demo`): until 0.3.0 is
+released there, install from GitHub as above.
 
 Works on Linux, macOS and Windows 11 (Python 3.10+). On Windows, `claude`
 is found through `PATHEXT` (the npm `claude.cmd` shim — see *Windows*
@@ -943,6 +951,16 @@ at a temp dir). The Windows shim resolution and the cmd.exe refusal list
 are unit-tested with a fake shim directory on every platform.
 
 ## Scope / limits (v0.3.0)
+
+- **Round 9 ("the stranger's first hour"):** the built wheel was installed in
+  a fresh virtual environment (not editable) on Linux, Python 3.13, and
+  `--version`, `--help`, `demo`, `run`, `spend`, `verify`, `fleet list`,
+  `hook install` and `cache` were run from it. Python 3.11 and 3.12 ran the
+  test suite; 3.10 was only checked for syntax, not run. Windows and macOS
+  were not run: the changes there (console fallback symbols for a cp1252
+  pipe, a retried `os.replace` when a file is held open) are covered by tests
+  that simulate the condition. Details and the idea scoring are in
+  `docs/ROUND4.md`.
 
 - **Expert round 8 (this build):** all of it was run on Linux only (Python
   3.13). Not run: the Windows retry of a transcript that is briefly locked, a
