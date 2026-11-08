@@ -2,7 +2,33 @@
 
 ## 0.3.0 — unreleased
 
-Round 9 ("the stranger's first hour": a first-time user, a packaging engineer,
+Round 5 (a Claude Code hooks power user, a runaway-agent incident responder,
+a FinOps / budget-guard engineer, a process-supervision engineer, a
+mutation / property-test reviewer, a registry upgrade-path check; then the
+same panel on the new code). Details, scores and what was not tested:
+`docs/ROUND5.md`. Added:
+- `shortleash halt [reason]` / `resume` / `halt --status`: one file stops
+  every hook (deny + stop Claude, even with an unreadable transcript) and
+  kills every running `shortleash run` within about half a second; a new
+  `run` refuses to start (exit 2).
+- `shortleash doctor [--settings F] [--json]`: read-only health check; finds
+  a hook whose program no longer exists (Claude Code then lets calls through
+  silently), an unwritable state directory, a halt left on, an unreadable
+  ledger, a stale price table.
+- `shortleash log [-n N] [--json]`: the last hook decisions, terminal-safe.
+- `shortleash spend --csv`: every project, formula-safe cells; the text view
+  says when it cut the project list at 10.
+- `verify` on a single receipt (`--receipt` file, or one from 0.1.x) says it
+  is a receipt, not a chain.
+- Tests: seeded property tests (a changed byte anywhere in a chain is always
+  caught, truncation and swaps, textsafe, price monotonicity, a bigger bill
+  never turns a deny into an allow), golden files for the receipt (JSON
+  shape, Markdown), the hook JSON and `doctor --json`, and a test that pins
+  the author, the license holder and the version. Upgrade path from the
+  registry's 0.1.0 checked: its history and fleet database are read by this
+  version unchanged (no migration needed).
+
+Round 4 ("the stranger's first hour", an earlier commit message said Round 9: a first-time user, a packaging engineer,
 a supply-chain reviewer, a hostile-input fuzzer, a Windows reviewer, a
 competitor check; then the same panel on the new code). Details, scores and
 what was not tested: `docs/ROUND4.md`. Added:

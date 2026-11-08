@@ -201,7 +201,14 @@ def verify(path: str, key: bytes | None = None,
                         or not isinstance(p, str) or not isinstance(h, str)):
                     raise TypeError
             except (ValueError, KeyError, TypeError, RecursionError):
-                problems.append(f"line {lineno}: not a chain record")
+                hint = ""
+                if lineno == 1 and (raw.strip() == b"{" or
+                                    b'"tool": "shortleash"' in raw or
+                                    b'"tool":"shortleash"' in raw):
+                    hint = (" -- this looks like a single receipt (--receipt "
+                            "or an old 0.1.x file), not a chain; chains are "
+                            "written by `run --chain`")
+                problems.append(f"line {lineno}: not a chain record{hint}")
                 break
             if seq != n:
                 problems.append(f"line {lineno}: record number is {seq}, "

@@ -60,6 +60,7 @@ import tempfile
 import time
 
 from . import events
+from . import halt
 from . import ledger
 from . import loops
 from . import paths
@@ -798,6 +799,9 @@ def _run_hook(args, stdin, stdout, stderr) -> int:
         if name not in (None, "PreToolUse") and not (
                 prompts and name == "UserPromptSubmit"):
             return 0  # registered on another event by mistake: stay out
+        stop = halt.status()
+        if stop:
+            return _halted(event, stop, stdout)
         transcript = event.get("transcript_path")
         if not isinstance(transcript, str) or not transcript:
             raise HookError("hook input has no transcript_path")
@@ -859,6 +863,26 @@ def _run_hook(args, stdin, stdout, stderr) -> int:
                                f"the fallback rate: {', '.join(textsafe.safe(m) for m in unpriced)})")
     _log(event, decision, tally, table)
     stdout.write(json.dumps(render(decision)) + "\n")
+    stdout.flush()
+    return 0
+
+
+def _halted(event: dict, stop: dict, stdout) -> int:
+    """`shortleash halt` is on: nothing goes ahead, whatever the transcript
+    says (it is not even read). Logged like every other deny."""
+    why = (f"shortleash: {halt.describe(stop)}. A person stopped all agents "
+           f"on this machine. Stop work now; do not retry. It resumes only "
+           f"when a person runs `shortleash resume`.")
+    tally = SessionTally()
+    table = pricing.PricingTable(rates=dict(pricing.DEFAULT_PRICING))
+    if event.get("hook_event_name") == "UserPromptSubmit":
+        decision = {"decision": "block", "stop": False, "reason": why}
+        _log(event, decision, tally, table)
+        stdout.write(json.dumps({"decision": "block", "reason": why}) + "\n")
+    else:
+        decision = {"decision": "deny", "stop": True, "reason": why}
+        _log(event, decision, tally, table)
+        stdout.write(json.dumps(render(decision)) + "\n")
     stdout.flush()
     return 0
 

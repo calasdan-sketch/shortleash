@@ -229,12 +229,49 @@ not a defence against an agent that deletes the ledger. With only a final
 The receipt carries `ledger` (`day_spend_usd`, `project_spend_usd` and the
 caps).
 
-`shortleash spend [--days N] [--daily-budget USD] [--json]` reads the ledger
+`shortleash spend [--days N] [--daily-budget USD] [--json | --csv]` reads the ledger
 (read only): the local day's total, how many runs and sessions, and the
 spend per project, for the last N days (1 to 90). A cap check reads only the
 first and last line of a file that began and ended today, instead of every
 line (about 2.4 to 3.7 times faster in *Benchmarks*), and ignores anything in
-the ledger directory that is not a regular file.
+the ledger directory that is not a regular file. `--csv` prints
+`date,project,usd` for every project (the text view shows the top 10 and says
+how many it left out); a project name that a spreadsheet could run as a
+formula (`=`, `+`, `-`, `@` first) gets a quote in front.
+
+### Emergency stop, health check, what was denied (`halt`, `resume`, `doctor`, `log`)
+
+```console
+$ shortleash halt "bill spike, looking into it"
+HALTED. Hooks now deny every tool call and prompt; running `shortleash run`
+agents are killed within about a second. Undo with: shortleash resume
+$ shortleash resume
+resumed
+```
+
+One file (`HALT` in the state directory) stops everything shortleash
+supervises on this machine: every hook denies the call and tells Claude to
+stop (even if the transcript cannot be read), every running `shortleash run`
+is killed like a breached cap (exit `124`, receipt written, reason
+`HALTED ...`), and a new `run` refuses to start (exit `2`). Any file at that
+path halts, even a damaged one; only `resume` lifts it. It does not touch an
+agent that is neither run under `shortleash run` nor hooked, and a hook acts
+at the next tool call or prompt. `halt --status [--json]` only looks.
+(`hook install` still needs at least one cap; the hook honours `halt`
+whichever cap installed it.)
+
+`shortleash doctor [--settings FILE ...] [--json]` is read only and checks the
+silent failures: a state directory nobody can write, a halt left on, an
+unreadable ledger, an old price table, no `sqlite3`, `claude` not on PATH,
+and, in `.claude/settings.json`, `.claude/settings.local.json` and
+`~/.claude/settings.json` (or the files you name), a shortleash hook that runs
+a program that no longer exists (a deleted virtual environment). Claude Code
+lets a call through when a hook cannot start, so that hook's caps are off and
+nobody is told: `doctor` reports it as `FAIL` (exit `1`).
+
+`shortleash log [-n N] [--json]` shows the last decisions in `hook-log.jsonl`
+(time, deny or ask, tool, session, cost, the reason). Damaged lines are
+skipped and every text field is made terminal-safe.
 
 ### Receipts an auditor can verify (`--chain`, `shortleash verify`)
 
@@ -952,7 +989,14 @@ are unit-tested with a fake shim directory on every platform.
 
 ## Scope / limits (v0.3.0)
 
-- **Round 9 ("the stranger's first hour"):** the built wheel was installed in
+- **Round 5 (this build; the field experts are in `docs/ROUND5.md`):**
+  `halt` / `resume` were run end to end on Linux (a hook denying with an
+  unreadable transcript; a `sleep 60` agent killed 0.2 s after `halt`, exit
+  124). `doctor`'s hook check was run on settings files written for the
+  test, not inside a real Claude Code session, and `halt` was not tried in a
+  real interactive session. Windows and macOS: not run.
+
+- **Round 4 ("the stranger's first hour"; an earlier commit message called it Round 9):** the built wheel was installed in
   a fresh virtual environment (not editable) on Linux, Python 3.13, and
   `--version`, `--help`, `demo`, `run`, `spend`, `verify`, `fleet list`,
   `hook install` and `cache` were run from it. Python 3.11 and 3.12 ran the

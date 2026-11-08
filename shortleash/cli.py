@@ -13,6 +13,7 @@ Subcommands:
 """
 
 import argparse
+import csv
 import errno
 import json
 import atexit
@@ -21,6 +22,8 @@ import os
 import sys
 
 from . import cacheopt
+from . import doctor as doctor_mod
+from . import halt as halt_mod
 from . import chain as chain_mod
 from . import fleet as fleet_mod
 from . import guard as guard_mod
@@ -286,8 +289,20 @@ def _add_spend_parser(sub) -> None:
                         "(1 to 90, default 1).")
     s.add_argument("--json", action="store_true",
                    help="Print JSON instead of text.")
+    s.add_argument("--csv", action="store_true",
+                   help="Print CSV (date,project,usd), every project, for a "
+                        "spreadsheet or a cost report. Text that could be "
+                        "read as a formula is neutralised.")
     s.add_argument("--daily-budget", type=float, default=None, metavar="USD",
                    help="Also show how much of this cap today has used.")
+
+
+def _csv_safe(text) -> str:
+    """A cell a spreadsheet will not run as a formula (a project key comes
+    from a directory name): control characters escaped, and a leading
+    = + - @ tab or CR gets a quote in front."""
+    t = textsafe.safe(text)
+    return "'" + t if t[:1] in ("=", "+", "-", "@") else t
 
 
 def _cmd_spend(args) -> int:
@@ -301,6 +316,17 @@ def _cmd_spend(args) -> int:
               ">= 0", file=sys.stderr)
         return 2
     days = ledger_mod.daily_summary(args.days)
+    if args.csv and args.json:
+        print("shortleash: error: use --csv or --json, not both",
+              file=sys.stderr)
+        return 2
+    if args.csv:
+        w = csv.writer(sys.stdout, lineterminator="\n")
+        w.writerow(["date", "project", "usd"])
+        for d in days:
+            for key, usd in d["projects"].items():
+                w.writerow([d["date"], _csv_safe(key), f"{usd:.6f}"])
+        return 0
     if args.json:
         out = {"ledger": ledger_mod.ledger_dir(), "days": days}
         if cap is not None:
@@ -317,10 +343,113 @@ def _cmd_spend(args) -> int:
         print(line)
         for key, usd in list(d["projects"].items())[:10]:
             print(f"    ${usd:>10.4f}  {textsafe.safe(key) or '(no project)'}")
+        if len(d["projects"]) > 10:
+            print(f"    ... and {len(d['projects']) - 10} more project(s) "
+                  f"(--csv or --json lists all)")
     print("Estimates from each run's own telemetry, not a bill. Runs and "
           "hook sessions from before the ledger recorded every run are only "
           "here if they used --daily-budget / --project-daily-budget.")
     return 0
+
+
+def _add_halt_parsers(sub) -> None:
+    h = sub.add_parser(
+        "halt", help="Emergency stop: every hook denies, every run is "
+                     "killed, until `resume`.")
+    h.add_argument("reason", nargs="*", help="Why (shown to the agent and in "
+                                             "`doctor`).")
+    h.add_argument("--status", action="store_true",
+                   help="Only show whether the switch is on.")
+    h.add_argument("--json", action="store_true", help="Print JSON.")
+    r = sub.add_parser("resume", help="Switch the emergency stop off.")
+    r.add_argument("--json", action="store_true", help="Print JSON.")
+    lg = sub.add_parser(
+        "log", help="The last things the hook denied or asked about "
+                    "(read only).")
+    lg.add_argument("-n", type=int, default=20, metavar="N",
+                    help="How many (1 to 500, default 20).")
+    lg.add_argument("--json", action="store_true", help="Print JSON.")
+    d = sub.add_parser(
+        "doctor", help="Check that the leash will work here: state "
+                       "directory, halt switch, ledger, installed hook "
+                       "(read only).")
+    d.add_argument("--settings", action="append", default=None,
+                   metavar="SETTINGS_JSON",
+                   help="A Claude Code settings file to check (repeatable; "
+                        "default: .claude/settings.json, "
+                        ".claude/settings.local.json and "
+                        "~/.claude/settings.json).")
+    d.add_argument("--json", action="store_true", help="Print JSON.")
+
+
+def _cmd_halt(args) -> int:
+    if args.status:
+        info = halt_mod.status()
+        if args.json:
+            print(json.dumps({"halted": info is not None, **(info or {})}))
+        else:
+            print(halt_mod.describe(info) if info else "not halted")
+        return 0
+    try:
+        info = halt_mod.engage(" ".join(args.reason))
+    except OSError as e:
+        print(f"shortleash: error: cannot write the halt switch in "
+              f"{halt_mod.halt_path()}: {e.strerror or e}. NOTHING was "
+              f"halted.", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"halted": True, **info}))
+    else:
+        print("HALTED. Hooks now deny every tool call and prompt; running "
+              "`shortleash run` agents are killed within about a second. "
+              "Undo with: shortleash resume")
+    return 0
+
+
+def _cmd_resume(args) -> int:
+    try:
+        was = halt_mod.release()
+    except OSError as e:
+        print(f"shortleash: error: cannot remove {halt_mod.halt_path()}: "
+              f"{e.strerror or e}. Still halted.", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"halted": False, "was_halted": was}))
+    else:
+        print("resumed" if was else "was not halted")
+    return 0
+
+
+def _cmd_log(args) -> int:
+    if not 1 <= args.n <= 500:
+        print("shortleash: error: -n must be between 1 and 500",
+              file=sys.stderr)
+        return 2
+    rows = halt_mod.read_hook_log(args.n)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not rows:
+        print("the hook has denied or asked about nothing yet")
+        return 0
+    for r in rows:
+        cost = f"${r['cost_usd']:.2f}" if r["cost_usd"] is not None else "?"
+        print(f"{r['at']}  {r['decision'].upper():<4}{' STOP' if r['stop'] else ''}"
+              f"  {r['tool']}  session {r['session_id'][:8]}  {cost}")
+        print(f"    {r['reason']}")
+    return 0
+
+
+def _cmd_doctor(args) -> int:
+    rows = doctor_mod.run_checks(args.settings)
+    rc = doctor_mod.exit_code(rows)
+    if args.json:
+        print(json.dumps({"ok": rc == 0, "checks": rows}, indent=2))
+        return rc
+    mark = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}
+    for r in rows:
+        print(f"[{mark[r['level']]}] {r['check']}: {r['message']}")
+    return rc
 
 
 def _add_demo_parser(sub) -> None:
@@ -403,6 +532,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_spend_parser(sub)
     _add_cache_parser(sub)
     _add_demo_parser(sub)
+    _add_halt_parsers(sub)
     return p
 
 
@@ -722,6 +852,14 @@ def main(argv: list[str] | None = None) -> int:
         return _print_command(_cmd_verify, args)
     if args.cmd == "spend":
         return _print_command(_cmd_spend, args)
+    if args.cmd == "halt":
+        return _print_command(_cmd_halt, args)
+    if args.cmd == "resume":
+        return _print_command(_cmd_resume, args)
+    if args.cmd == "log":
+        return _print_command(_cmd_log, args)
+    if args.cmd == "doctor":
+        return _print_command(_cmd_doctor, args)
     if args.cmd == "run":
         # A cap that is NaN or infinite compares False with everything: it
         # would never trip, yet the banner and the receipt would list it as
@@ -805,6 +943,12 @@ def main(argv: list[str] | None = None) -> int:
         if not cmd:
             parser.error("no command given: shortleash run [options] -- <command>")
         cmd = _maybe_inject_stream_json(cmd)
+        stop = halt_mod.status()
+        if stop:
+            print(f"shortleash: error: {halt_mod.describe(stop)}. Nothing "
+                  f"was started. Undo with: shortleash resume",
+                  file=sys.stderr)
+            return 2
 
         try:
             pricing_table = pricing.load_table(args.pricing)

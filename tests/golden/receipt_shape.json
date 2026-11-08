@@ -1,0 +1,66 @@
+{
+ "tool": "str",
+ "version": "str",
+ "command": [
+  "list"
+ ],
+ "prompt_redacted": "bool",
+ "agent": "str",
+ "profile": "str",
+ "baseline": "null",
+ "started_at": "str",
+ "ended_at": "str",
+ "duration_s": "float",
+ "breached": "bool",
+ "breach_reason": "null",
+ "cost_usd": "float",
+ "cost_estimated": "bool",
+ "tokens": {
+  "input": "int",
+  "output": "int",
+  "cache_write": "int",
+  "cache_read": "int"
+ },
+ "num_turns": "int",
+ "burn_rate_usd_per_min": "null",
+ "budget_usd": "float",
+ "budget_used_pct": "float",
+ "models": {
+  "claude-sonnet-4-5": {
+   "tokens": "int",
+   "cost_usd": "float"
+  }
+ },
+ "approval": "null",
+ "ledger": "null",
+ "subagent_spawns": "int",
+ "exit_code": "int",
+ "child_returncode": "int",
+ "model": "str",
+ "session_id": "str",
+ "telemetry_seen": "bool",
+ "usage_events": "int",
+ "enforced": [
+  "list"
+ ],
+ "not_enforced": [
+  "list"
+ ],
+ "enforced_live": {
+  "budget": "bool",
+  "max_repeats": "bool"
+ },
+ "breach_live": "null",
+ "anomaly": "null",
+ "pricing": {
+  "as_of": "str",
+  "source": "str"
+ },
+ "price_assumed": "bool",
+ "warnings": [
+  "list"
+ ],
+ "agent_error": "bool",
+ "agent_error_text": "str",
+ "hint": "null"
+}

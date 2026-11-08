@@ -66,6 +66,7 @@ import time
 
 from . import chain as chain_mod
 from . import events
+from . import halt as halt_mod
 from . import history as history_mod
 from . import launch
 from . import ledger
@@ -975,14 +976,19 @@ class Guard:
     def _watchdog(self) -> None:
         """--timeout (wall clock) and --idle-timeout (no output line for
         that long): both enforced from here, whatever the agent reports."""
-        if self.timeout is None and self.idle_timeout is None:
-            return
         deadline = (None if self.timeout is None
                     else self.started_at + self.timeout)
         tick = min(0.5, self.idle_timeout / 4) if self.idle_timeout else 0.5
         while True:
             proc = self.proc
             if proc is None or proc.poll() is not None or self.breached:
+                return
+            try:
+                stop = halt_mod.status()
+            except Exception:  # noqa: BLE001 -- never let this thread die
+                stop = None
+            if stop:
+                self._trip(f"{halt_mod.describe(stop)} (shortleash halt)")
                 return
             now = time.monotonic()
             if deadline is not None and now >= deadline:
