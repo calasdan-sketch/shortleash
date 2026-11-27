@@ -84,7 +84,7 @@ class TestWindowsClosedPipe(unittest.TestCase):
         with mock.patch.object(cli_mod, "_WINDOWS", windows), \
                 mock.patch.object(cli_mod, "_stdout_gone", lambda: gone.append(1)), \
                 mock.patch.object(sys, "stdout", _DeadPipe(exc)):
-            rc = cli_mod._print_command(lambda a: print("hello") or 0, None)
+            cli_mod._print_command(lambda a: print("hello") or 0, None)
 
 
 if __name__ == "__main__":

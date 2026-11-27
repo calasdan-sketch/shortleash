@@ -16,7 +16,6 @@ import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest

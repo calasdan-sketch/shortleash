@@ -153,7 +153,7 @@ def _kill_tree_windows(pid: int, child_exited: bool) -> int:
 
 def _signal_group(pgid: int, sig: int) -> bool:
     try:
-        os.killpg(pgid, sig)  # noqa: no-member on Windows; never reached there
+        os.killpg(pgid, sig)  # no-member on Windows; never reached there
         return True
     except (ProcessLookupError, PermissionError, OSError):
         return False

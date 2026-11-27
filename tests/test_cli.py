@@ -132,7 +132,7 @@ class TestSecretsEndToEnd(unittest.TestCase):
         # child's output, not ours, and out of scope for this test).
         child = [PY, "-c", "pass", "--api-key", "sk-secret123"]
         with capture_stderr_fd() as chunks:
-            code = cli_mod.main(
+            cli_mod.main(
                 ["run", "--budget", "10", "--no-anomaly",
                  "--history-path", os.path.join(tmpdir, "h.jsonl"),
                  "--receipt", receipt_path, "--"] + child)

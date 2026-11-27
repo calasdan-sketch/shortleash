@@ -128,7 +128,7 @@ class TestAnomalyGuard(unittest.TestCase):
         g = Guard(history_path=hist, quiet=True, min_history=100)
         g.run([PY, SIM, "--well-behaved"])
         with open(hist, encoding="utf-8") as f:
-            lines = [json.loads(l) for l in f if l.strip()]
+            lines = [json.loads(line) for line in f if line.strip()]
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0]["agent"], AGENT)
         self.assertFalse(lines[0]["breached"])

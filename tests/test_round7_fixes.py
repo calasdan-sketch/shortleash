@@ -492,8 +492,8 @@ def _setuptools_major() -> int:
 
 def _manifest_lines() -> list:
     with open(os.path.join(REPO, "MANIFEST.in"), encoding="utf-8") as f:
-        return [l.strip() for l in f.read().splitlines()
-                if l.strip() and not l.lstrip().startswith("#")]
+        return [line.strip() for line in f.read().splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
 
 
 class TestTheManifest(unittest.TestCase):

@@ -947,8 +947,8 @@ class TestNoBareInfinityOrNaN(unittest.TestCase):
             _strict_loads(f.read())
         if os.path.exists(g.history_path):
             with open(g.history_path, encoding="utf-8") as f:
-                for l in f.read().splitlines():
-                    _strict_loads(l)
+                for line in f.read().splitlines():
+                    _strict_loads(line)
 
 
 # ---------------------------------------------------------------------

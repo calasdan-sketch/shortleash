@@ -1,6 +1,5 @@
 """Round 8: first-run experience (demo, check, ASCII-safe console output)."""
 import _isolate  # noqa: F401  (must come first: private HOME)
-import codecs
 import datetime
 import io
 import os
@@ -8,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-from shortleash import cli, pricing
+from shortleash import cli
 
 
 def _run(*args, timeout=60):
