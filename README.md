@@ -1,46 +1,61 @@
-# ShortLeash — stop runaway agents
+<!-- Image URLs are absolute on purpose: GitHub resolves relative paths, PyPI does not. -->
+![shortleash: Hard spending and time limits for AI agent runs.](https://raw.githubusercontent.com/calasdan-sketch/shortleash/main/docs/brand/shortleash-banner.png)
 
-A circuit breaker for AI coding-agent runs. Wraps an agent command, tails its
-telemetry in real time, and **kills the run the moment it breaches a guardrail**
-— budget, subagent-spawn cap, token cap, or wall-clock timeout. Emits a
-per-run receipt showing what it cost and why it stopped. "The moment" needs
-an agent that streams its usage; an agent that only reports at the end can be
-checked, but no longer stopped (see *Live, or only afterwards*).
-
-Vendors' "budgets" only warn while the meter keeps running. This one halts.
-
-## Install
-
-Zero dependencies — Python 3.10+ stdlib only.
+**A circuit breaker for AI coding-agent runs: it wraps your agent command and kills the run the moment it passes a budget, token, spawn or time cap.**
 
 ```bash
-pip install git+https://github.com/calasdan-sketch/shortleash
-shortleash run --budget 2.00 -- <command>
-
-# or, from a checkout, without installing:
-python3 -m shortleash run --budget 2.00 -- <command>
+pip install git+https://github.com/calasdan-sketch/shortleash && shortleash demo
 ```
 
-## Try it in 10 seconds (no agent, no API key, no cost)
+Python 3.10 or newer, standard library only. No agent, API key or cost needed for the demo. (PyPI carries an older 0.1.0 without `demo`; use the line above until the next release is uploaded.)
+
+Real output of `shortleash demo` (a made-up agent runs up a bill; the leash stops it at $0.50):
+
+```
+[shortleash demo] A made-up agent (no real agent, no API, no cost) keeps getting
+  more expensive. ShortLeash is told: stop at $0.50.
+
+[shortleash] guarding: python
+[shortleash] budget=$0.5
+...
+── shortleash receipt ──────────────────────
+  cost:      $0.5513 (estimated)
+  tokens:    95,550 (in=73,500 out=22,050 cache_r=0 cache_w=0)
+  turns:     0   spawns: 0
+  duration:  1.01s   exit: 124
+  pricing:   built-in fallback table as of 2026-10-16 — verify against provider pricing
+  STOPPED:   budget exceeded: estimated $0.5513 > $0.50 cap
+──────────────────────────────────────────────────
+```
+
+*The agent's stream lines are trimmed here; the full transcript is in [docs/brand/demo-transcript.txt](https://github.com/calasdan-sketch/shortleash/blob/main/docs/brand/demo-transcript.txt). Cost, tokens and duration vary a little from run to run.*
+
+- **Stops, does not just warn.** Vendors' budgets warn while the meter keeps running. This one kills the agent's whole process tree when a cap is crossed (budget, subagent-spawn cap, token cap, wall-clock timeout).
+- **Leaves a receipt.** Every run ends with what it cost, how many tokens and spawns, and why it stopped, on screen and optionally as JSON (`--receipt`).
+- **Needs no changes to your agent.** It wraps the process, so it is not a hook inside Claude Code or a network proxy and the agent cannot switch it off.
+
+[![CI](https://github.com/calasdan-sketch/shortleash/actions/workflows/ci.yml/badge.svg)](https://github.com/calasdan-sketch/shortleash/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/shortleash)](https://pypi.org/project/shortleash/)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Python](https://img.shields.io/badge/python-%3E%3D3.10-blue)
+
+---
+
+## Quickstart
 
 ```bash
-shortleash demo     # a made-up agent runs up a bill; the leash kills it at $0.50
+shortleash demo     # see the leash kill a fake runaway agent (free)
 shortleash check    # is claude on PATH, is the state folder writable, how old are the prices
+shortleash run --budget 2.00 -- claude -p "your task"
 ```
 
-`demo` shows the receipt of the killed run and exits `0` when the stop worked.
-Nothing is written to your history.
+`demo` exits `0` when the stop worked and writes nothing to your history. From a checkout, without installing: `python3 -m shortleash run --budget 2.00 -- <command>`.
 
-## What it is, and what it is not
+## Limits up front
 
-- It **wraps a process** and kills its whole tree. It is not a hook inside
-  Claude Code and not a network proxy, so it needs no settings change and
-  cannot be switched off by the agent it guards.
-- It needs the agent to **stream usage**. Claude Code `-p` does; the others on
-  other tools in this space work differently (hooks that veto the next tool
-  call, session-log watchers, local proxies). Pick by what you need.
-- Cost mid-run is an **estimate** from a built-in price table that you must
-  verify (`shortleash check` tells you how old it is).
+- It **wraps a process** and kills its whole tree. It is not a hook inside Claude Code and not a network proxy, so it needs no settings change and cannot be switched off by the agent it guards.
+- It needs the agent to **stream usage**. Claude Code `-p` does; others work differently (hooks that veto the next tool call, session-log watchers, local proxies). Pick by what you need. An agent that only reports at the end can be checked, but no longer stopped (see *Live, or only afterwards*).
+- Cost mid-run is an **estimate** from a built-in price table that you must verify (`shortleash check` tells you how old it is).
 - Only Claude Code `-p` is a supported agent today.
 
 Works on Linux, macOS and Windows 11 (Python 3.10+). On Windows, `claude`

@@ -1,0 +1,24 @@
+[shortleash demo] A made-up agent (no real agent, no API, no cost) keeps getting
+  more expensive. ShortLeash is told: stop at $0.50.
+
+[shortleash] guarding: python
+[shortleash] budget=$0.5
+[shortleash] pricing: built-in fallback table as of 2026-10-16 — verify against provider pricing
+{"type": "system", "subtype": "init", "model": "claude-sonnet-4-5"}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 1..."}], "usage": {"input_tokens": 15000, "output_tokens": 4500, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 2..."}], "usage": {"input_tokens": 17250, "output_tokens": 5175, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 3..."}], "usage": {"input_tokens": 19500, "output_tokens": 5850, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 4..."}], "usage": {"input_tokens": 21750, "output_tokens": 6525, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
+
+── shortleash receipt ──────────────────────
+  cost:      $0.5513 (estimated)
+  tokens:    95,550 (in=73,500 out=22,050 cache_r=0 cache_w=0)
+  turns:     0   spawns: 0
+  duration:  0.97s   exit: 124
+  pricing:   built-in fallback table as of 2026-10-16 — verify against provider pricing
+  STOPPED:   budget exceeded: estimated $0.5513 > $0.50 cap
+──────────────────────────────────────────────────
+
+[shortleash demo] That is the product: the run was killed at the cap, not
+  warned about. Use it on a real agent:
+    shortleash run --budget 2.00 -- claude -p "your task"

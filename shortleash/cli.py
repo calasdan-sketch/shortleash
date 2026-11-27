@@ -179,6 +179,14 @@ def _build_parser() -> argparse.ArgumentParser:
             "Circuit breaker for AI coding-agent runs. Wraps a command, "
             "enforces guardrails live, kills on breach."
         ),
+        epilog=(
+            "first run:\n"
+            "  shortleash demo      see it stop a fake runaway agent (free)\n"
+            "  shortleash check     is this machine ready?\n"
+            "real use:\n"
+            "  shortleash run --budget 2.00 -- claude -p 'your task'"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version",
                    version=f"%(prog)s {__version__}")
@@ -494,7 +502,9 @@ def main(argv: list[str] | None = None) -> int:
         if cmd and cmd[0] == "--":
             cmd = cmd[1:]
         if not cmd:
-            parser.error("no command given: shortleash run [options] -- <command>")
+            parser.error("no command given: shortleash run [options] -- <command>\n"
+                         "  example: shortleash run --budget 2.00 -- claude -p your-task\n"
+                         "  or try the free demo: shortleash demo")
         cmd = _maybe_inject_stream_json(cmd)
 
         try:
