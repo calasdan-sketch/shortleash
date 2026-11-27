@@ -46,7 +46,8 @@ def _sqlite3():
     except ImportError as e:  # no _sqlite3 C module in this Python build
         raise FleetUnavailable(
             f"fleet claims need Python's sqlite3 module, and this Python was "
-            f"built without it ({e})") from None
+            f"built without it ({e})"
+        ) from None
     return sqlite3
 
 
@@ -111,13 +112,23 @@ def _overlaps(a: str, b: str) -> bool:
 
 
 def _active(conn: sqlite3.Connection) -> list[dict]:
-    cur = conn.execute("SELECT DISTINCT claim_id, path, owner, note,"
-                       " expires_at, created_at FROM claims"
-                       " ORDER BY created_at")
-    return [{"claim_id": cid, "path": p, "owner": o, "note": n,
-             "expires_at": e, "created_at": c,
-             "ttl_left": max(0, e - _now())}
-            for cid, p, o, n, e, c in cur.fetchall()]
+    cur = conn.execute(
+        "SELECT DISTINCT claim_id, path, owner, note,"
+        " expires_at, created_at FROM claims"
+        " ORDER BY created_at"
+    )
+    return [
+        {
+            "claim_id": cid,
+            "path": p,
+            "owner": o,
+            "note": n,
+            "expires_at": e,
+            "created_at": c,
+            "ttl_left": max(0, e - _now()),
+        }
+        for cid, p, o, n, e, c in cur.fetchall()
+    ]
 
 
 def active_claims(conn: sqlite3.Connection) -> list[dict]:
@@ -125,8 +136,13 @@ def active_claims(conn: sqlite3.Connection) -> list[dict]:
     return _active(conn)
 
 
-def claim(conn: sqlite3.Connection, paths: list[str], owner: str = "",
-          note: str = "", ttl: int = DEFAULT_TTL) -> dict:
+def claim(
+    conn: sqlite3.Connection,
+    paths: list[str],
+    owner: str = "",
+    note: str = "",
+    ttl: int = DEFAULT_TTL,
+) -> dict:
     """Try to claim paths. Returns {ok, claim_id?, conflicts?}.
 
     Uses BEGIN IMMEDIATE + in-transaction recheck so two agents racing
@@ -157,7 +173,8 @@ def claim(conn: sqlite3.Connection, paths: list[str], owner: str = "",
         conn.executemany(
             "INSERT INTO claims (claim_id, path, owner, note,"
             " expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [(cid, p, owner, note, exp, _now()) for p in normed])
+            [(cid, p, owner, note, exp, _now()) for p in normed],
+        )
         conn.execute("COMMIT")
     except Exception:
         try:
@@ -165,8 +182,7 @@ def claim(conn: sqlite3.Connection, paths: list[str], owner: str = "",
         except Exception:
             pass
         raise
-    return {"ok": True, "claim_id": cid, "paths": normed,
-            "expires_in": ttl}
+    return {"ok": True, "claim_id": cid, "paths": normed, "expires_in": ttl}
 
 
 def release(conn: sqlite3.Connection, claim_id: str) -> dict:

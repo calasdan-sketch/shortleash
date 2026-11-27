@@ -41,12 +41,16 @@ def default_history_path() -> str:
 #: Figures beyond these are not a real run's: a baseline built from them
 #: (a median of absurd numbers) would stop every later run from starting.
 _MAX_COST = 1e12
-_MAX_TOKENS = 10 ** 18
+_MAX_TOKENS = 10**18
 
 
 def _sane(cost, tokens) -> bool:
-    return (isinstance(cost, (int, float)) and math.isfinite(cost)
-            and abs(cost) <= _MAX_COST and abs(tokens) <= _MAX_TOKENS)
+    return (
+        isinstance(cost, (int, float))
+        and math.isfinite(cost)
+        and abs(cost) <= _MAX_COST
+        and abs(tokens) <= _MAX_TOKENS
+    )
 
 
 def record(receipt: dict, path: str | None = None) -> None:
@@ -100,8 +104,9 @@ def _parse_entry(line: str) -> tuple[str, float, int, bool] | None:
     return _key(e), cost, tokens, bool(e.get("breached"))
 
 
-def _runs(agent: str, profile: str, path: str | None,
-          warnings: list[str] | None) -> tuple[list[float], list[int]]:
+def _runs(
+    agent: str, profile: str, path: str | None, warnings: list[str] | None
+) -> tuple[list[float], list[int]]:
     """(costs, tokens) of the non-breached past runs for agent/profile.
     Corrupt lines are skipped; a note is appended to ``warnings`` (when
     given) saying how many. A missing or unreadable file is no history."""
@@ -131,22 +136,23 @@ def _runs(agent: str, profile: str, path: str | None,
     except OSError:
         return [], []
     if skipped and warnings is not None:
-        warnings.append(
-            f"history: skipped {skipped} corrupt line(s) in {path}")
+        warnings.append(f"history: skipped {skipped} corrupt line(s) in {path}")
     return costs, tokens
 
 
-def count_runs(agent: str, profile: str = "",
-               path: str | None = None) -> int:
+def count_runs(agent: str, profile: str = "", path: str | None = None) -> int:
     """How many non-breached past runs the baseline for agent/profile
     would be built from (so a receipt can say "not armed (2 of 5 runs)")."""
     return len(_runs(agent, profile, path, None)[0])
 
 
-def baseline(agent: str, profile: str = "",
-             path: str | None = None,
-             min_runs: int = MIN_HISTORY,
-             warnings: list[str] | None = None) -> dict | None:
+def baseline(
+    agent: str,
+    profile: str = "",
+    path: str | None = None,
+    min_runs: int = MIN_HISTORY,
+    warnings: list[str] | None = None,
+) -> dict | None:
     """Return {median_cost, median_tokens, runs} or None if not enough
     history. Breached runs are excluded -- they were, by definition,
     not normal. Corrupt lines are skipped; a note is appended to

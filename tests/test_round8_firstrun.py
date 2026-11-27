@@ -1,5 +1,5 @@
 """Round 8: first-run experience (demo, check, ASCII-safe console output)."""
-import _isolate  # noqa: F401  (must come first: private HOME)
+
 import datetime
 import io
 import os
@@ -7,13 +7,20 @@ import subprocess
 import sys
 import unittest
 
+import _isolate  # noqa: F401  (must come first: private HOME)
+
 from shortleash import cli
 
 
 def _run(*args, timeout=60):
-    return subprocess.run([sys.executable, "-m", "shortleash", *args],
-                          capture_output=True, text=True, timeout=timeout,
-                          encoding="utf-8", errors="replace")
+    return subprocess.run(
+        [sys.executable, "-m", "shortleash", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        encoding="utf-8",
+        errors="replace",
+    )
 
 
 class DemoTests(unittest.TestCase):
@@ -30,9 +37,20 @@ class DemoTests(unittest.TestCase):
         self.assertFalse(os.path.exists(hist))
 
     def test_demo_agent_is_part_of_the_package(self):
-        r = subprocess.run([sys.executable, "-m", "shortleash._demo_agent",
-                            "--turns", "1", "--delay", "0"],
-                           capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "shortleash._demo_agent",
+                "--turns",
+                "1",
+                "--delay",
+                "0",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         self.assertEqual(r.returncode, 0)
         self.assertIn('"type": "assistant"', r.stdout)
 
@@ -58,11 +76,17 @@ class CheckTests(unittest.TestCase):
 
     def test_check_state_dir_unwritable_is_a_problem(self):
         import tempfile
+
         f = tempfile.NamedTemporaryFile(delete=False)
         f.close()
         env = dict(os.environ, SHORTLEASH_HOME=os.path.join(f.name, "x"))
-        r = subprocess.run([sys.executable, "-m", "shortleash", "check"],
-                           capture_output=True, text=True, env=env, timeout=30)
+        r = subprocess.run(
+            [sys.executable, "-m", "shortleash", "check"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
         os.unlink(f.name)
         self.assertEqual(r.returncode, 1)
         self.assertIn("cannot write", r.stdout.lower())
@@ -72,8 +96,9 @@ class AsciiFallbackTests(unittest.TestCase):
     def test_box_and_dash_become_ascii_not_backslash_u(self):
         cli._register_console_fallback()
         raw = io.BytesIO()
-        s = io.TextIOWrapper(raw, encoding="cp1252",
-                             errors=cli.CONSOLE_ERRORS, write_through=True)
+        s = io.TextIOWrapper(
+            raw, encoding="cp1252", errors=cli.CONSOLE_ERRORS, write_through=True
+        )
         s.write("── receipt — ok ✓")
         self.assertEqual(raw.getvalue(), b"-- receipt \x97 ok v")
 

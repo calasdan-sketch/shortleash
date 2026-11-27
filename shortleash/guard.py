@@ -64,11 +64,8 @@ import sys
 import threading
 import time
 
-from . import events
+from . import events, launch, pricing, proctree
 from . import history as history_mod
-from . import launch
-from . import pricing
-from . import proctree
 from . import receipt as receipt_mod
 
 BREACH_EXIT_CODE = 124
@@ -89,22 +86,29 @@ TERMINATED_EXIT_CODE = 143
 #: its own session and would otherwise run on, uncapped, with nobody
 #: watching. SIGBREAK (Windows Ctrl-Break) has no number there and keeps the
 #: SIGTERM code. Names the platform lacks are simply never installed.
-SIGNAL_EXIT_CODES = {"SIGINT": INTERRUPTED_EXIT_CODE,
-                     "SIGTERM": TERMINATED_EXIT_CODE,
-                     "SIGHUP": 129, "SIGQUIT": 131,
-                     "SIGBREAK": TERMINATED_EXIT_CODE}
+SIGNAL_EXIT_CODES = {
+    "SIGINT": INTERRUPTED_EXIT_CODE,
+    "SIGTERM": TERMINATED_EXIT_CODE,
+    "SIGHUP": 129,
+    "SIGQUIT": 131,
+    "SIGBREAK": TERMINATED_EXIT_CODE,
+}
 #: The process exited 0 but its stream-json result said is_error.
 AGENT_ERROR_EXIT_CODE = 1
 
-ANOMALY_HINT = ("stopped by anomaly mode, so this run is NOT in the baseline "
-                "and would be stopped again: re-run without --anomaly to let "
-                "it finish and be recorded, or use --profile NAME for a "
-                "separate baseline")
+ANOMALY_HINT = (
+    "stopped by anomaly mode, so this run is NOT in the baseline "
+    "and would be stopped again: re-run without --anomaly to let "
+    "it finish and be recorded, or use --profile NAME for a "
+    "separate baseline"
+)
 
-ANOMALY_HINT_AFTER = ("flagged by anomaly mode only after the run ended, so "
-                      "this run is NOT in the baseline: re-run without "
-                      "--anomaly to let it be recorded, or use --profile "
-                      "NAME for a separate baseline")
+ANOMALY_HINT_AFTER = (
+    "flagged by anomaly mode only after the run ended, so "
+    "this run is NOT in the baseline: re-run without "
+    "--anomaly to let it be recorded, or use --profile "
+    "NAME for a separate baseline"
+)
 
 _EXE_SUFFIXES = (".exe", ".cmd", ".bat", ".com", ".ps1")
 #: How many message ids to remember for usage de-duplication. The split
@@ -189,8 +193,7 @@ class _Terminated(BaseException):
     """Raised in the main thread by the SIGTERM/SIGBREAK handler to unwind
     the current wait. Carries the signal's name and the receipt label."""
 
-    def __init__(self, which: str = "SIGTERM",
-                 label: str = "terminated (SIGTERM)"):
+    def __init__(self, which: str = "SIGTERM", label: str = "terminated (SIGTERM)"):
         super().__init__(which)
         self.which = which
         self.label = label
@@ -290,8 +293,9 @@ class Guard:
         self._lock = threading.Lock()
         self.usage = {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}
         # message id -> the largest usage seen for it (de-duplication)
-        self._seen_messages: collections.OrderedDict[str, dict] = \
+        self._seen_messages: collections.OrderedDict[str, dict] = (
             collections.OrderedDict()
+        )
         self._seen_spawns: set[str] = set()
         self.spawns = 0
         self.num_turns = 0
@@ -312,8 +316,8 @@ class Guard:
         # over (the final report). None: no breach.
         self.breach_live: bool | None = None
         self.interrupted_by: str | None = None  # "SIGINT", "SIGHUP", ...
-        self._in_wait = False     # a signal may unwind the current wait
-        self._finishing = False   # receipt time: a signal only kills, never unwinds
+        self._in_wait = False  # a signal may unwind the current wait
+        self._finishing = False  # receipt time: a signal only kills, never unwinds
         self._pending_signal: tuple[str, str] | None = None  # recorded, not raised
         self.escaped = False
         self.echo = True
@@ -376,8 +380,11 @@ class Guard:
     def telemetry_seen(self) -> bool:
         """True once the child has reported any usage or a final cost."""
         with self._lock:
-            return (self.usage_events > 0 or self.reported_cost is not None
-                    or self.reported_usage is not None)
+            return (
+                self.usage_events > 0
+                or self.reported_cost is not None
+                or self.reported_usage is not None
+            )
 
     def telemetry_caps(self) -> list[str]:
         """Caps that can only be enforced from the child's telemetry."""
@@ -416,8 +423,9 @@ class Guard:
         estimate from the final usage, else None (nothing was reported)."""
         with self._lock:
             live = dict(self.usage)
-            reported = (dict(self.reported_usage)
-                        if self.reported_usage is not None else None)
+            reported = (
+                dict(self.reported_usage) if self.reported_usage is not None else None
+            )
             reported_cost = self.reported_cost
             events = self.usage_events
             model = self.model
@@ -450,37 +458,58 @@ class Guard:
         guardrails" either: it is a breach, found after the fact."""
         fig = self._final_figures()
         cost, tokens = fig["cost"], fig["tokens"]
-        silent = ("no live usage events were seen, so nothing could be "
-                  "stopped while it ran")
+        silent = (
+            "no live usage events were seen, so nothing could be stopped while it ran"
+        )
         if self.budget is not None and cost is not None and cost > self.budget:
-            src = ("reported by the agent" if fig["cost_reported"]
-                   else "estimated from its final usage report")
-            late = (f"the live estimate was ${fig['live_cost']:.4f}, under "
-                    f"the cap, so nothing was stopped"
-                    if fig["usage_events"] else silent)
-            return (f"budget exceeded after the fact: ${cost:.4f} {src} "
-                    f"> ${self.budget:.2f} cap ({late})")
+            src = (
+                "reported by the agent"
+                if fig["cost_reported"]
+                else "estimated from its final usage report"
+            )
+            late = (
+                f"the live estimate was ${fig['live_cost']:.4f}, under "
+                f"the cap, so nothing was stopped"
+                if fig["usage_events"]
+                else silent
+            )
+            return (
+                f"budget exceeded after the fact: ${cost:.4f} {src} "
+                f"> ${self.budget:.2f} cap ({late})"
+            )
         if self.max_tokens is not None and tokens > self.max_tokens:
-            late = (f"the live count was {fig['live_tokens']:,}, under the "
-                    f"cap, so nothing was stopped"
-                    if fig["usage_events"] else silent)
-            return (f"token cap exceeded after the fact: {tokens:,} "
-                    f"> {self.max_tokens:,} max ({late})")
+            late = (
+                f"the live count was {fig['live_tokens']:,}, under the "
+                f"cap, so nothing was stopped"
+                if fig["usage_events"]
+                else silent
+            )
+            return (
+                f"token cap exceeded after the fact: {tokens:,} "
+                f"> {self.max_tokens:,} max ({late})"
+            )
         if self.anomaly is not None and self._baseline:
             b = self._baseline
-            late = ("the live figures stayed under the limit, so nothing "
-                    "was stopped" if fig["usage_events"] else silent)
+            late = (
+                "the live figures stayed under the limit, so nothing was stopped"
+                if fig["usage_events"]
+                else silent
+            )
             med_cost = b["median_cost"]
             if cost is not None and med_cost > 0 and cost > med_cost * self.anomaly:
-                return (f"anomaly after the fact: ${cost:.4f} is "
-                        f"{cost / med_cost:.1f}x the typical "
-                        f"${med_cost:.4f} across {b['runs']} past runs "
-                        f"({late})")
+                return (
+                    f"anomaly after the fact: ${cost:.4f} is "
+                    f"{cost / med_cost:.1f}x the typical "
+                    f"${med_cost:.4f} across {b['runs']} past runs "
+                    f"({late})"
+                )
             med_toks = b["median_tokens"]
             if med_toks > 0 and tokens > med_toks * self.anomaly:
-                return (f"anomaly after the fact: {tokens:,} tokens is "
-                        f"{tokens / med_toks:.1f}x the typical "
-                        f"{med_toks:,} across {b['runs']} past runs ({late})")
+                return (
+                    f"anomaly after the fact: {tokens:,} tokens is "
+                    f"{tokens / med_toks:.1f}x the typical "
+                    f"{med_toks:,} across {b['runs']} past runs ({late})"
+                )
         return None
 
     def _check_caps(self) -> str | None:
@@ -497,8 +526,7 @@ class Guard:
                 return f"spawn cap exceeded: {spawns} subagents > {self.max_spawns} max"
         if self.max_tokens is not None and self.total_tokens() > self.max_tokens:
             return (
-                f"token cap exceeded: {self.total_tokens():,} "
-                f"> {self.max_tokens:,} max"
+                f"token cap exceeded: {self.total_tokens():,} > {self.max_tokens:,} max"
             )
         if self.anomaly is not None and self._baseline:
             b = self._baseline
@@ -553,7 +581,8 @@ class Guard:
             self.echo = False
             self.warnings.append(
                 "stdout closed while the agent was running; its output was "
-                "no longer echoed (telemetry parsing continued)")
+                "no longer echoed (telemetry parsing continued)"
+            )
             self._silence_stdout()
 
     @staticmethod
@@ -631,23 +660,27 @@ class Guard:
                     # reason as usage (see _add_usage).
                     self.reported_cost = max(0.0, cost)
                 if obs.get("usage") is not None:
-                    self.reported_usage = {k: max(0, int(v)) for k, v
-                                           in obs["usage"].items()}
+                    self.reported_usage = {
+                        k: max(0, int(v)) for k, v in obs["usage"].items()
+                    }
                 self.num_turns = obs.get("num_turns") or self.num_turns
                 if obs.get("session_id"):
                     self.session_id = obs["session_id"]
                 if obs.get("is_error"):
                     self.agent_error = True
-                    self.agent_error_text = (obs.get("error_text")
-                                             or obs.get("subtype") or "")
+                    self.agent_error_text = (
+                        obs.get("error_text") or obs.get("subtype") or ""
+                    )
         return obs
 
     def _note_unreadable_usage(self, names: list[str]) -> None:
         """Say, once, that a usage block was ignored and why."""
-        note = (f"usage report ignored: its fields ({', '.join(names)}) "
-                f"include none of {', '.join(events.TOKEN_FIELDS)}, so no "
-                f"token count was read from it and a cap that needs one "
-                f"could not be checked")
+        note = (
+            f"usage report ignored: its fields ({', '.join(names)}) "
+            f"include none of {', '.join(events.TOKEN_FIELDS)}, so no "
+            f"token count was read from it and a cap that needs one "
+            f"could not be checked"
+        )
         with self._lock:
             if note not in self.warnings:
                 self.warnings.append(note)
@@ -661,9 +694,7 @@ class Guard:
             if proc is None or proc.poll() is not None:
                 return
             if time.monotonic() >= deadline:
-                self._trip(
-                    f"time limit exceeded: {self.timeout:.0f}s wall clock"
-                )
+                self._trip(f"time limit exceeded: {self.timeout:.0f}s wall clock")
                 return
             time.sleep(0.5)
 
@@ -703,8 +734,9 @@ class Guard:
         self.escaped = True
         self._in_wait = True  # the kill's grace sleep may be unwound
         try:
-            killed = proctree.kill_tree(self.proc, grace=self.grace_period,
-                                        child_exited=True, job=self.job)
+            killed = proctree.kill_tree(
+                self.proc, grace=self.grace_period, child_exited=True, job=self.job
+            )
         finally:
             self._in_wait = False
         still_open = not self._join_monitor(monitor, self.grace_period)
@@ -712,15 +744,18 @@ class Guard:
             self.warnings.append(
                 "escaped child process(es) still hold the output pipe open "
                 "after the kill (detached from the process group?) — "
-                "the leash stopped waiting for them")
+                "the leash stopped waiting for them"
+            )
         elif killed:
             self.warnings.append(
                 "the command left child process(es) running after it "
-                "exited; they were killed with the process tree")
+                "exited; they were killed with the process tree"
+            )
         else:
             self.warnings.append(
                 "the command left child process(es) running after it "
-                "exited; they ended on their own during the grace period")
+                "exited; they ended on their own during the grace period"
+            )
 
     # -- signals -------------------------------------------------------
 
@@ -807,7 +842,8 @@ class Guard:
             if deadline is not None and time.monotonic() > deadline:
                 self.warnings.append(
                     "the agent process did not exit after the kill; the "
-                    "leash stopped waiting for it")
+                    "leash stopped waiting for it"
+                )
                 return None
             pending, self._pending_signal = self._pending_signal, None
             if pending is not None:  # arrived between launch and this wait
@@ -834,14 +870,16 @@ class Guard:
         if self.interrupted_by is None:
             self.interrupted_by = which
         try:
-            self._trip(f"{reason}: the leash was signalled and killed the "
-                       f"agent's process tree")
+            self._trip(
+                f"{reason}: the leash was signalled and killed the agent's process tree"
+            )
         except (KeyboardInterrupt, _Terminated):
             self.grace_period = 0.0
             self._kill_tree()
 
-    def _late_interrupt(self, which: str, label: str,
-                        monitor: threading.Thread) -> None:
+    def _late_interrupt(
+        self, which: str, label: str, monitor: threading.Thread
+    ) -> None:
         """The leash was signalled outside the child wait — typically in
         the straggler window: the child has exited but something it spawned
         still holds our stdout pipe, and we were waiting for it (up to two
@@ -862,11 +900,13 @@ class Guard:
                 if child_exited:
                     self.breach_reason = (
                         f"{label}: the leash was signalled after the command "
-                        f"exited and killed the process(es) it left running")
+                        f"exited and killed the process(es) it left running"
+                    )
                 else:
                     self.breach_reason = (
                         f"{label}: the leash was signalled and killed the "
-                        f"agent's process tree")
+                        f"agent's process tree"
+                    )
         self.grace_period = 0.0
         if monitor.is_alive():
             self.escaped = self.escaped or child_exited
@@ -882,11 +922,13 @@ class Guard:
             self.warnings.append(
                 "escaped child process(es) still hold the output pipe open "
                 "after the kill (detached from the process group?) — "
-                "the leash stopped waiting for them")
+                "the leash stopped waiting for them"
+            )
         elif self.escaped:
             self.warnings.append(
                 "the command left child process(es) running after it "
-                "exited; they were killed with the process tree")
+                "exited; they were killed with the process tree"
+            )
 
     # -- main ---------------------------------------------------------
 
@@ -897,15 +939,25 @@ class Guard:
         self.agent = agent_name(argv[0]) if argv else ""
         if self.anomaly is not None:
             self._baseline = history_mod.baseline(
-                self.agent, profile=self.profile,
-                path=self.history_path, min_runs=self.min_history,
-                warnings=self.warnings)
-            runs = (self._baseline["runs"] if self._baseline else
-                    history_mod.count_runs(self.agent, profile=self.profile,
-                                           path=self.history_path))
+                self.agent,
+                profile=self.profile,
+                path=self.history_path,
+                min_runs=self.min_history,
+                warnings=self.warnings,
+            )
+            runs = (
+                self._baseline["runs"]
+                if self._baseline
+                else history_mod.count_runs(
+                    self.agent, profile=self.profile, path=self.history_path
+                )
+            )
             self._anomaly_armed = {
-                "armed": bool(self._baseline), "runs": runs,
-                "min_runs": self.min_history, "multiplier": self.anomaly}
+                "armed": bool(self._baseline),
+                "runs": runs,
+                "min_runs": self.min_history,
+                "multiplier": self.anomaly,
+            }
             if not self._baseline:
                 # Say so up front: an un-armed anomaly cap enforces
                 # nothing, and the receipt must not imply otherwise.
@@ -913,7 +965,8 @@ class Guard:
                     f"anomaly mode not armed ({runs} of {self.min_history} "
                     f"past runs recorded for "
                     f"{self.profile or self.agent or 'this agent'}) — only "
-                    f"the static caps apply to this run")
+                    f"the static caps apply to this run"
+                )
         self.proc = None
         self.job = None
         # Resolve the executable ourselves (PATHEXT shims on Windows) and
@@ -933,7 +986,8 @@ class Guard:
             except OSError as e:
                 sys.stderr.write(
                     f"shortleash: error: cannot write the receipt to "
-                    f"{self.receipt_path}: {e.strerror or e}\n")
+                    f"{self.receipt_path}: {e.strerror or e}\n"
+                )
                 sys.stderr.flush()
                 return 2
         # The handlers are installed BEFORE the agent exists and stay
@@ -964,8 +1018,8 @@ class Guard:
                 # Clean error, exit 2 — no traceback, no receipt (no run
                 # happened).
                 sys.stderr.write(
-                    f"shortleash: error: command not found: "
-                    f"{argv[0] if argv else ''}\n")
+                    f"shortleash: error: command not found: {argv[0] if argv else ''}\n"
+                )
                 sys.stderr.flush()
                 return 2
             except OSError as e:
@@ -974,8 +1028,10 @@ class Guard:
                 # file... Say so in one line and exit 126 like a shell --
                 # not a traceback and exit 1, which would read as "the
                 # agent failed". No run happened, so no receipt.
-                _say(f"shortleash: error: cannot start "
-                     f"{argv[0] if argv else ''}: {e.strerror or e}\n")
+                _say(
+                    f"shortleash: error: cannot start "
+                    f"{argv[0] if argv else ''}: {e.strerror or e}\n"
+                )
                 return CANNOT_START_EXIT_CODE
             # Windows: the Job Object is what lets us kill grandchildren
             # whose parent already exited (None elsewhere, or if it could
@@ -990,8 +1046,11 @@ class Guard:
                 exit_code = self._wait_child()
                 self._reap_stragglers(monitor)
             except (KeyboardInterrupt, _Terminated) as e:
-                which, label = ((e.which, e.label) if isinstance(e, _Terminated)
-                                else ("SIGINT", "interrupted (Ctrl-C)"))
+                which, label = (
+                    (e.which, e.label)
+                    if isinstance(e, _Terminated)
+                    else ("SIGINT", "interrupted (Ctrl-C)")
+                )
                 self._late_interrupt(which, label, monitor)
                 exit_code = self.proc.poll()
             self._finishing = True
@@ -1011,10 +1070,12 @@ class Guard:
         model = self.model
         rate = pricing.match(model, self.pricing_table)[1]
         who = f"model {model!r}" if model else "the model (the agent did not name one)"
-        return (f"{who} is not in the pricing table: the estimate behind "
-                f"the caps assumed the fallback rate "
-                f"${rate[0]:g} / ${rate[1]:g} per 1M tokens in / out -- "
-                f"check it, or add the model with --pricing FILE")
+        return (
+            f"{who} is not in the pricing table: the estimate behind "
+            f"the caps assumed the fallback rate "
+            f"${rate[0]:g} / ${rate[1]:g} per 1M tokens in / out -- "
+            f"check it, or add the model with --pricing FILE"
+        )
 
     def _price_notice(self) -> None:
         """Say once, as soon as the model is known, that its price is a
@@ -1038,7 +1099,8 @@ class Guard:
             self.warnings.append(
                 f"the reader of our stdout was not keeping up: {lost} line(s) "
                 f"of the agent's output were not echoed (the caps were "
-                f"checked on every line regardless)")
+                f"checked on every line regardless)"
+            )
         if not done:
             self._abandon_stdout()
 
@@ -1056,8 +1118,13 @@ class Guard:
         except OSError:
             pass
 
-    def _finish(self, argv: list[str], wall_start: float,
-                exit_code: int | None, monitor: threading.Thread) -> int:
+    def _finish(
+        self,
+        argv: list[str],
+        wall_start: float,
+        exit_code: int | None,
+        monitor: threading.Thread,
+    ) -> int:
         """Close up, build and write the receipt, record the run, print the
         summary. Runs with every signal reduced to "kill what is left"."""
         if not monitor.is_alive():
@@ -1091,12 +1158,14 @@ class Guard:
         requested = self.telemetry_caps()
         basis = {cap: self.cap_basis(cap) for cap in requested}
         enforced = (["timeout"] if self.timeout is not None else []) + [
-            cap for cap in requested if basis[cap]]
+            cap for cap in requested if basis[cap]
+        ]
         not_enforced = [cap for cap in requested if not basis[cap]]
         # Could the cap have stopped the run while it ran? The wall-clock
         # limit always could; a telemetry cap only with per-message events.
-        enforced_live = {cap: cap == "timeout" or basis.get(cap) == "live"
-                         for cap in enforced}
+        enforced_live = {
+            cap: cap == "timeout" or basis.get(cap) == "live" for cap in enforced
+        }
         assumed = self.price_assumed()
         if assumed:
             self.warnings.append(self._price_assumption_text())
@@ -1107,7 +1176,8 @@ class Guard:
                 f"{', '.join(after_only)} (the agent sent no per-message "
                 f"usage events, so nothing but its final report was there "
                 f"to check, and these caps could not have stopped the run "
-                f"while it was going)")
+                f"while it was going)"
+            )
 
         child_returncode = exit_code
         if exit_code is None:
@@ -1117,8 +1187,9 @@ class Guard:
         hint = None
         if self.breached:
             if self.interrupted_by is not None:
-                exit_code = SIGNAL_EXIT_CODES.get(self.interrupted_by,
-                                                  TERMINATED_EXIT_CODE)
+                exit_code = SIGNAL_EXIT_CODES.get(
+                    self.interrupted_by, TERMINATED_EXIT_CODE
+                )
             else:
                 exit_code = BREACH_EXIT_CODE
             if (self.breach_reason or "").startswith("anomaly"):
@@ -1158,8 +1229,10 @@ class Guard:
             enforced_live=enforced_live,
             breach_live=self.breach_live,
             price_assumed=assumed,
-            pricing={"as_of": self.pricing_table.as_of,
-                     "source": self.pricing_table.source},
+            pricing={
+                "as_of": self.pricing_table.as_of,
+                "source": self.pricing_table.source,
+            },
             warnings=list(self.warnings),
             redact_prompt=self.redact_prompt,
             agent_error=self.agent_error,
@@ -1178,9 +1251,11 @@ class Guard:
             try:
                 history_mod.record(rec, self.history_path)
             except OSError as e:
-                note = (f"this run could not be recorded in the history "
-                        f"({e.strerror or e}): anomaly baselines will not "
-                        f"learn from it")
+                note = (
+                    f"this run could not be recorded in the history "
+                    f"({e.strerror or e}): anomaly baselines will not "
+                    f"learn from it"
+                )
                 self.warnings.append(note)
                 rec["warnings"].append(note)
         if self.receipt_path:
@@ -1192,8 +1267,10 @@ class Guard:
                 # a traceback after a run that already spent money — warn,
                 # and print the summary even under --quiet so nothing is
                 # lost.
-                note = (f"receipt could not be written to {self.receipt_path}: "
-                        f"{e.strerror or e}")
+                note = (
+                    f"receipt could not be written to {self.receipt_path}: "
+                    f"{e.strerror or e}"
+                )
                 self.warnings.append(note)
                 rec["warnings"].append(note)
                 _say(f"shortleash: warning: {note}\n")

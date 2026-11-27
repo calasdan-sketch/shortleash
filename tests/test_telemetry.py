@@ -11,8 +11,6 @@
   prints the as_of date with "verify against provider pricing".
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import io
 import json
 import os
@@ -22,10 +20,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 from shortleash import cli as cli_mod
 from shortleash import pricing
 from shortleash import receipt as receipt_mod
-from shortleash.guard import Guard, NO_TELEMETRY_EXIT_CODE, agent_name
+from shortleash.guard import NO_TELEMETRY_EXIT_CODE, Guard, agent_name
 
 PY = sys.executable
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -59,20 +59,19 @@ class TestNoTelemetry(unittest.TestCase):
         self.assertEqual(rec["not_enforced"], ["budget"])
         self.assertFalse(rec["breached"])
         text = receipt_mod.format_human(rec)
-        self.assertIn("no usage data seen — only the wall-clock/time limit "
-                      "was enforced", text)
+        self.assertIn(
+            "no usage data seen — only the wall-clock/time limit was enforced", text
+        )
         self.assertIn("NOT enforced: budget", text)
         self.assertNotIn("✓", text)
         self.assertNotIn("$0.0000", text)
         self.assertIn("n/a", text)
 
     def test_all_telemetry_caps_listed_as_not_enforced(self):
-        g = Guard(budget=1.0, max_tokens=10, max_spawns=1, quiet=True,
-                  anomaly=None)
+        g = Guard(budget=1.0, max_tokens=10, max_spawns=1, quiet=True, anomaly=None)
         code, rec, _ = _run(g, SILENT_CHILD)
         self.assertEqual(code, NO_TELEMETRY_EXIT_CODE)
-        self.assertEqual(rec["not_enforced"], ["budget", "max_tokens",
-                                               "max_spawns"])
+        self.assertEqual(rec["not_enforced"], ["budget", "max_tokens", "max_spawns"])
         self.assertEqual(rec["enforced"], [])
         text = receipt_mod.format_human(rec)
         # no --timeout either: nothing at all was enforced, say so
@@ -100,8 +99,10 @@ class TestNoTelemetry(unittest.TestCase):
     def test_telemetry_less_runs_not_recorded_in_history(self):
         g = Guard(budget=1.0, quiet=True, anomaly=None)
         _run(g, SILENT_CHILD)
-        self.assertFalse(os.path.exists(g.history_path),
-                         "a run with no usage data must not seed baselines")
+        self.assertFalse(
+            os.path.exists(g.history_path),
+            "a run with no usage data must not seed baselines",
+        )
 
     def test_sim_with_telemetry_is_unaffected(self):
         g = Guard(budget=10.0, quiet=True, anomaly=None)
@@ -120,10 +121,21 @@ class TestNoTelemetry(unittest.TestCase):
         rp = os.path.join(tmp, "r.json")
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            code = cli_mod.main(["run", "--budget", "1", "--no-anomaly",
-                                 "--history-path", os.path.join(tmp, "h"),
-                                 "--receipt", rp, "--quiet", "--"]
-                                + SILENT_CHILD)
+            code = cli_mod.main(
+                [
+                    "run",
+                    "--budget",
+                    "1",
+                    "--no-anomaly",
+                    "--history-path",
+                    os.path.join(tmp, "h"),
+                    "--receipt",
+                    rp,
+                    "--quiet",
+                    "--",
+                ]
+                + SILENT_CHILD
+            )
         self.assertEqual(code, NO_TELEMETRY_EXIT_CODE)
         with open(rp, encoding="utf-8") as f:
             self.assertFalse(json.load(f)["telemetry_seen"])
@@ -167,16 +179,34 @@ class TestPricingLabels(unittest.TestCase):
         self.assertIn("no as_of", t2.as_of)
 
     def test_bad_rate_shape_rejected(self):
-        for bad in ({"sonnet": "3.0"}, {"sonnet": [3.0]}, {"sonnet": ["3", "15"]},
-                    {"sonnet": [True, 1.0]}, ["not", "a", "dict"]):
+        for bad in (
+            {"sonnet": "3.0"},
+            {"sonnet": [3.0]},
+            {"sonnet": ["3", "15"]},
+            {"sonnet": [True, 1.0]},
+            ["not", "a", "dict"],
+        ):
             path = self._write(bad)
             with self.assertRaises(ValueError, msg=repr(bad)):
                 pricing.load_table(path, environ={})
 
     def test_receipt_prints_as_of(self):
         g = Guard(budget=10.0, quiet=True, anomaly=None)
-        code, rec, _ = _run(g, [PY, SIM, "--turns", "2", "--tokens-per-turn",
-                                "100", "--spawns", "0", "--delay", "0"])
+        code, rec, _ = _run(
+            g,
+            [
+                PY,
+                SIM,
+                "--turns",
+                "2",
+                "--tokens-per-turn",
+                "100",
+                "--spawns",
+                "0",
+                "--delay",
+                "0",
+            ],
+        )
         self.assertEqual(rec["pricing"]["as_of"], pricing.PRICING_AS_OF)
         text = receipt_mod.format_human(rec)
         # the sim reports its own final cost, so the pricing line is only
@@ -190,15 +220,25 @@ class TestPricingLabels(unittest.TestCase):
         err = io.StringIO()
         tmp = tempfile.mkdtemp()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            cli_mod.main(["run", "--no-anomaly", "--timeout", "30",
-                          "--history-path", os.path.join(tmp, "h"), "--"]
-                         + SILENT_CHILD)
+            cli_mod.main(
+                [
+                    "run",
+                    "--no-anomaly",
+                    "--timeout",
+                    "30",
+                    "--history-path",
+                    os.path.join(tmp, "h"),
+                    "--",
+                ]
+                + SILENT_CHILD
+            )
         self.assertIn(f"as of {pricing.PRICING_AS_OF}", err.getvalue())
 
     def test_cli_env_pricing_error_is_clean(self):
-        with mock.patch.dict(os.environ,
-                             {pricing.PRICING_ENV: os.path.join(
-                                 tempfile.mkdtemp(), "nope.json")}):
+        with mock.patch.dict(
+            os.environ,
+            {pricing.PRICING_ENV: os.path.join(tempfile.mkdtemp(), "nope.json")},
+        ):
             err = io.StringIO()
             with redirect_stderr(err):
                 code = cli_mod.main(["run", "--no-anomaly", "--"] + SILENT_CHILD)
@@ -211,8 +251,9 @@ class TestAgentName(unittest.TestCase):
     def test_strips_windows_suffixes_and_paths(self):
         self.assertEqual(agent_name("claude"), "claude")
         self.assertEqual(agent_name("/usr/local/bin/claude"), "claude")
-        self.assertEqual(agent_name(r"C:\Users\dan\AppData\Roaming\npm\claude.cmd"),
-                         "claude")
+        self.assertEqual(
+            agent_name(r"C:\Users\dan\AppData\Roaming\npm\claude.cmd"), "claude"
+        )
         self.assertEqual(agent_name("C:/Python311/python.exe"), "python")
         self.assertEqual(agent_name(".exe"), ".exe")
 

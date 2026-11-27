@@ -31,8 +31,6 @@ Real-subprocess tests remove PYTHONUNBUFFERED from the child's environment (it
 hides buffered-flush failures) and start it with the default signals.
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import argparse
 import codecs
 import io
@@ -49,13 +47,13 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 import shortleash
-from shortleash import cacheopt
+from shortleash import cacheopt, pricing, proctree
 from shortleash import cli as cli_mod
 from shortleash import fleet as fleet_mod
 from shortleash import history as history_mod
-from shortleash import pricing
-from shortleash import proctree
 from shortleash.guard import _EXE_SUFFIXES, Guard, agent_name
 
 PY = sys.executable
@@ -90,12 +88,12 @@ def _cli(*argv):
 
 def printer(*lines: str) -> list:
     """A child that prints the given lines and exits 0."""
-    return [PY, "-c", "import sys\nfor l in sys.argv[1:]: print(l, flush=True)",
-            *lines]
+    return [PY, "-c", "import sys\nfor l in sys.argv[1:]: print(l, flush=True)", *lines]
 
 
 # ---------------------------------------------------------------------
 # L-1
+
 
 def _run_without_sqlite(*cli_args, blocked="_sqlite3"):
     """Start the CLI in a fresh interpreter in which `import sqlite3` fails
@@ -103,29 +101,47 @@ def _run_without_sqlite(*cli_args, blocked="_sqlite3"):
     stdout, stderr). ``blocked`` is the module name that cannot be imported
     ("_sqlite3": the real failure inside the sqlite3 package; "sqlite3": the
     panel's simulation)."""
-    code = ("import sys\n"
-            f"sys.modules[{blocked!r}] = None\n"
-            "from shortleash import cli\n"
-            "sys.exit(cli.main())\n")
-    p = subprocess.run([PY, "-c", code, *cli_args], cwd=REPO,
-                       env=_child_env(), stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, timeout=120,
-                       preexec_fn=_isolate.DEFAULT_SIGNALS)
-    return (p.returncode, p.stdout.decode("utf-8", "replace"),
-            p.stderr.decode("utf-8", "replace"))
+    code = (
+        "import sys\n"
+        f"sys.modules[{blocked!r}] = None\n"
+        "from shortleash import cli\n"
+        "sys.exit(cli.main())\n"
+    )
+    p = subprocess.run(
+        [PY, "-c", code, *cli_args],
+        cwd=REPO,
+        env=_child_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+        preexec_fn=_isolate.DEFAULT_SIGNALS,
+    )
+    return (
+        p.returncode,
+        p.stdout.decode("utf-8", "replace"),
+        p.stderr.decode("utf-8", "replace"),
+    )
 
 
 class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
     def test_importing_the_package_does_not_import_sqlite3(self):
         # the cause of the traceback: a module-level import nothing else needs
-        code = ("import sys\n"
-                "import shortleash.cli, shortleash.guard, shortleash.history\n"
-                "import shortleash.fleet, shortleash.pricing\n"
-                "bad = [m for m in ('sqlite3', '_sqlite3') if m in sys.modules]\n"
-                "sys.exit(1 if bad else 0)\n")
-        p = subprocess.run([PY, "-c", code], cwd=REPO, env=_child_env(),
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=120, preexec_fn=_isolate.DEFAULT_SIGNALS)
+        code = (
+            "import sys\n"
+            "import shortleash.cli, shortleash.guard, shortleash.history\n"
+            "import shortleash.fleet, shortleash.pricing\n"
+            "bad = [m for m in ('sqlite3', '_sqlite3') if m in sys.modules]\n"
+            "sys.exit(1 if bad else 0)\n"
+        )
+        p = subprocess.run(
+            [PY, "-c", code],
+            cwd=REPO,
+            env=_child_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+            preexec_fn=_isolate.DEFAULT_SIGNALS,
+        )
         self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
 
     def test_version_works_without_sqlite3(self):
@@ -146,8 +162,8 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
         self.addCleanup(_rmtree, tmp)
         rp = os.path.join(tmp, "r.json")
         rc, out, err = _run_without_sqlite(
-            "run", "--quiet", "--receipt", rp, "--",
-            *printer("the-agent-ran"))
+            "run", "--quiet", "--receipt", rp, "--", *printer("the-agent-ran")
+        )
         self.assertEqual(rc, 0, err)
         self.assertIn("the-agent-ran", out)
         self.assertNotIn("Traceback", err)
@@ -157,8 +173,7 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
     def test_fleet_list_is_one_error_line_and_exit_2(self):
         for blocked in ("_sqlite3", "sqlite3"):
             with self.subTest(blocked):
-                rc, out, err = _run_without_sqlite("fleet", "list",
-                                                   blocked=blocked)
+                rc, out, err = _run_without_sqlite("fleet", "list", blocked=blocked)
                 self.assertEqual((rc, out), (2, ""))
                 lines = err.splitlines()
                 self.assertEqual(len(lines), 1, err)
@@ -173,8 +188,14 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
         self.addCleanup(_rmtree, tmp)
         rp = os.path.join(tmp, "r.json")
         rc, out, err = _run_without_sqlite(
-            "run", "--fleet", "--quiet", "--receipt", rp, "--",
-            *printer("the-agent-ran"))
+            "run",
+            "--fleet",
+            "--quiet",
+            "--receipt",
+            rp,
+            "--",
+            *printer("the-agent-ran"),
+        )
         self.assertEqual(rc, 0, err)
         self.assertIn("the-agent-ran", out)
         self.assertIn("fleet WARNING", err)
@@ -193,6 +214,7 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
             # the errors that mean "database unusable" still include OSError
             self.assertIn(OSError, fleet_mod.db_errors())
         import sqlite3
+
         self.assertIn(sqlite3.Error, fleet_mod.db_errors())
 
     def test_in_process_fleet_list_and_run_fleet(self):
@@ -201,8 +223,9 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
             self.assertEqual((rc, out), (2, ""))
             self.assertEqual(len(err.splitlines()), 1, err)
             self.assertIn("sqlite3", err)
-            rc, out, err = _cli("run", "--fleet", "--quiet", "--",
-                                *printer("the-agent-ran"))
+            rc, out, err = _cli(
+                "run", "--fleet", "--quiet", "--", *printer("the-agent-ran")
+            )
             self.assertEqual(rc, 0, err)
             self.assertIn("the-agent-ran", out)
             self.assertIn("WITHOUT a claim", err)
@@ -211,11 +234,21 @@ class TestSqliteIsOnlyNeededByTheFleet(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-2
 
+
 def _history_line(agent="a", cost=1.0, tokens=100) -> bytes:
-    return (json.dumps({"agent": agent, "profile": "", "cost_usd": cost,
-                        "tokens": tokens, "breached": False,
-                        "ended_at": "2026-10-18T00:00:00+00:00"})
-            + "\n").encode("utf-8")
+    return (
+        json.dumps(
+            {
+                "agent": agent,
+                "profile": "",
+                "cost_usd": cost,
+                "tokens": tokens,
+                "breached": False,
+                "ended_at": "2026-10-18T00:00:00+00:00",
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
 
 
 class TestAHistoryWithBytesThatAreNotUtf8(unittest.TestCase):
@@ -235,14 +268,17 @@ class TestAHistoryWithBytesThatAreNotUtf8(unittest.TestCase):
         warnings = []
         base = history_mod.baseline("a", path=self.path, warnings=warnings)
         self.assertEqual(base["runs"], 5)
-        self.assertEqual(warnings,
-                         [f"history: skipped 1 corrupt line(s) in {self.path}"])
+        self.assertEqual(
+            warnings, [f"history: skipped 1 corrupt line(s) in {self.path}"]
+        )
 
     def test_a_valid_looking_line_with_a_bad_byte_is_corrupt_too(self):
         # JSON that parses once the bad byte is replaced is still a damaged
         # line: it must not count as a run, and must be counted as corrupt
-        damaged = (b'{"agent": "a", "profile": "", "cost_usd": 1.0, '
-                   b'"tokens": 100, "breached": false, "note": "caf\xe9"}\n')
+        damaged = (
+            b'{"agent": "a", "profile": "", "cost_usd": 1.0, '
+            b'"tokens": 100, "breached": false, "note": "caf\xe9"}\n'
+        )
         self._write(*[_history_line() for _ in range(5)], damaged)
         warnings = []
         base = history_mod.baseline("a", path=self.path, warnings=warnings)
@@ -252,9 +288,15 @@ class TestAHistoryWithBytesThatAreNotUtf8(unittest.TestCase):
 
     def test_good_lines_around_the_damage_still_count(self):
         # a torn write leaves a cut multi-byte sequence in the middle
-        self._write(_history_line(), b'{"agent": "caf\xc3', b"\n",
-                    _history_line(), _history_line(), b"\x80\x81\x82\n",
-                    _history_line())
+        self._write(
+            _history_line(),
+            b'{"agent": "caf\xc3',
+            b"\n",
+            _history_line(),
+            _history_line(),
+            b"\x80\x81\x82\n",
+            _history_line(),
+        )
         warnings = []
         costs, tokens = history_mod._runs("a", "", self.path, warnings)
         self.assertEqual(costs, [1.0, 1.0, 1.0, 1.0])
@@ -274,10 +316,22 @@ class TestAHistoryWithBytesThatAreNotUtf8(unittest.TestCase):
         env = _child_env()
         env["SHORTLEASH_HOME"] = home
         p = subprocess.run(
-            [PY, "-m", "shortleash", "run", "--anomaly", "--",
-             *printer("the-agent-ran")],
-            cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=120, preexec_fn=_isolate.DEFAULT_SIGNALS)
+            [
+                PY,
+                "-m",
+                "shortleash",
+                "run",
+                "--anomaly",
+                "--",
+                *printer("the-agent-ran"),
+            ],
+            cwd=REPO,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=120,
+            preexec_fn=_isolate.DEFAULT_SIGNALS,
+        )
         out = p.stdout.decode("utf-8", "replace")
         err = p.stderr.decode("utf-8", "replace")
         self.assertEqual(p.returncode, 0, err)
@@ -296,16 +350,13 @@ PRICING_TEXT = '{"as_of": "2026-10-18",\r\n "claude-test": [1.5, 7.5]}\r\n'
 #: What a Windows tool may have written (label -> the file's bytes).
 PRICING_FILES = {
     "utf-8": PRICING_TEXT.encode("utf-8"),
-    "utf-8 with a mark (Out-File, Notepad)":
-        codecs.BOM_UTF8 + PRICING_TEXT.encode("utf-8"),
-    "utf-16 le with a mark (PowerShell 5 '>')":
-        codecs.BOM_UTF16_LE + PRICING_TEXT.encode("utf-16-le"),
-    "utf-16 be with a mark":
-        codecs.BOM_UTF16_BE + PRICING_TEXT.encode("utf-16-be"),
-    "utf-32 le with a mark":
-        codecs.BOM_UTF32_LE + PRICING_TEXT.encode("utf-32-le"),
-    "utf-32 be with a mark":
-        codecs.BOM_UTF32_BE + PRICING_TEXT.encode("utf-32-be"),
+    "utf-8 with a mark (Out-File, Notepad)": codecs.BOM_UTF8
+    + PRICING_TEXT.encode("utf-8"),
+    "utf-16 le with a mark (PowerShell 5 '>')": codecs.BOM_UTF16_LE
+    + PRICING_TEXT.encode("utf-16-le"),
+    "utf-16 be with a mark": codecs.BOM_UTF16_BE + PRICING_TEXT.encode("utf-16-be"),
+    "utf-32 le with a mark": codecs.BOM_UTF32_LE + PRICING_TEXT.encode("utf-32-le"),
+    "utf-32 be with a mark": codecs.BOM_UTF32_BE + PRICING_TEXT.encode("utf-32-be"),
 }
 
 
@@ -331,7 +382,8 @@ class TestThePricingFileIsReadLikeAPromptFile(unittest.TestCase):
         for label, data in PRICING_FILES.items():
             with self.subTest(label):
                 table = pricing.load_table(
-                    None, environ={pricing.PRICING_ENV: self._file(data)})
+                    None, environ={pricing.PRICING_ENV: self._file(data)}
+                )
                 self.assertEqual(table.rates["claude-test"], (1.5, 7.5))
 
     def test_run_uses_it(self):
@@ -340,25 +392,31 @@ class TestThePricingFileIsReadLikeAPromptFile(unittest.TestCase):
             with self.subTest(label):
                 rp = os.path.join(self.tmp, "r.json")
                 rc, out, err = _cli(
-                    "run", "--pricing", self._file(data), "--quiet",
-                    "--receipt", rp, "--history-path",
-                    os.path.join(self.tmp, "h.jsonl"), "--",
-                    *printer("the-agent-ran"))
+                    "run",
+                    "--pricing",
+                    self._file(data),
+                    "--quiet",
+                    "--receipt",
+                    rp,
+                    "--history-path",
+                    os.path.join(self.tmp, "h.jsonl"),
+                    "--",
+                    *printer("the-agent-ran"),
+                )
                 self.assertEqual((rc, err), (0, ""))
                 self.assertIn("the-agent-ran", out)
                 with open(rp, encoding="utf-8") as f:
-                    self.assertEqual(json.load(f)["pricing"]["as_of"],
-                                     "2026-10-18")
+                    self.assertEqual(json.load(f)["pricing"]["as_of"], "2026-10-18")
 
     def _refused(self, data: bytes):
         path = self._file(data)
-        rc, out, err = _cli("run", "--pricing", path, "--",
-                            *printer("the-agent-ran"))
+        rc, out, err = _cli("run", "--pricing", path, "--", *printer("the-agent-ran"))
         self.assertEqual((rc, out), (2, ""))
         lines = err.splitlines()
         self.assertEqual(len(lines), 1, err)
-        self.assertTrue(lines[0].startswith(
-            "shortleash: error: can't load pricing file "), err)
+        self.assertTrue(
+            lines[0].startswith("shortleash: error: can't load pricing file "), err
+        )
         self.assertIn(path, lines[0])
         self.assertNotIn("Traceback", err)
         return lines[0]
@@ -375,8 +433,7 @@ class TestThePricingFileIsReadLikeAPromptFile(unittest.TestCase):
     def test_damaged_files_with_a_mark_are_refused(self):
         cut16 = codecs.BOM_UTF16_LE + PRICING_TEXT.encode("utf-16-le")[:-1]
         cut32 = codecs.BOM_UTF32_LE + PRICING_TEXT.encode("utf-32-le")[:-2]
-        for label, data in (("utf-16 cut in half", cut16),
-                            ("utf-32 cut short", cut32)):
+        for label, data in (("utf-16 cut in half", cut16), ("utf-32 cut short", cut32)):
             with self.subTest(label):
                 self._refused(data)
 
@@ -388,8 +445,10 @@ class TestThePricingFileIsReadLikeAPromptFile(unittest.TestCase):
 
     def test_one_decoder_serves_the_pricing_file_and_the_prompt_file(self):
         from shortleash import textfile
-        with mock.patch.object(textfile, "decode_text",
-                               side_effect=ValueError("sentinel")):
+
+        with mock.patch.object(
+            textfile, "decode_text", side_effect=ValueError("sentinel")
+        ):
             with self.assertRaises(ValueError) as cm:
                 pricing.load_table(self._file(b"{}"))
             self.assertIn("sentinel", str(cm.exception))
@@ -408,11 +467,20 @@ class TestThePricingFileIsReadLikeAPromptFile(unittest.TestCase):
 
 #: Ways to start claude that a case-insensitive file system accepts.
 CLAUDE_SPELLINGS = [
-    "claude", "Claude", "CLAUDE", "claude.exe", "CLAUDE.EXE", "Claude.Exe",
-    "claude.cmd", "Claude.CMD", "claude.bat", "CLAUDE.BAT",
+    "claude",
+    "Claude",
+    "CLAUDE",
+    "claude.exe",
+    "CLAUDE.EXE",
+    "Claude.Exe",
+    "claude.cmd",
+    "Claude.CMD",
+    "claude.bat",
+    "CLAUDE.BAT",
     r"C:\Users\Dan\AppData\Roaming\npm\Claude.cmd",
     "C:/Program Files/Claude/CLAUDE.EXE",
-    "/usr/local/bin/Claude", "./CLAUDE",
+    "/usr/local/bin/Claude",
+    "./CLAUDE",
 ]
 
 STREAM_JSON = ["--output-format", "stream-json", "--verbose"]
@@ -437,26 +505,37 @@ class TestAgentNamesAreCaseInsensitive(unittest.TestCase):
         for argv0 in CLAUDE_SPELLINGS:
             with self.subTest(argv0):
                 argv = [argv0, "-p", "hi"]
-                self.assertEqual(cli_mod._maybe_inject_stream_json(argv),
-                                 argv + STREAM_JSON)
+                self.assertEqual(
+                    cli_mod._maybe_inject_stream_json(argv), argv + STREAM_JSON
+                )
 
     def test_the_users_own_output_format_is_kept_in_any_spelling(self):
         for argv0 in ("Claude", "CLAUDE.EXE", "claude.CMD"):
             for given in (["--output-format", "json"], ["--output-format=json"]):
                 with self.subTest(argv0, given=given):
                     argv = [argv0, "-p", "hi", *given]
-                    self.assertEqual(cli_mod._maybe_inject_stream_json(argv),
-                                     argv)
+                    self.assertEqual(cli_mod._maybe_inject_stream_json(argv), argv)
 
     def test_only_claude_gets_them(self):
-        for argv0 in ("claudette", "claude-code", "myclaude", "claude.sh",
-                      "claude2", "Claude Code.exe", "python", "PYTHON.EXE"):
+        for argv0 in (
+            "claudette",
+            "claude-code",
+            "myclaude",
+            "claude.sh",
+            "claude2",
+            "Claude Code.exe",
+            "python",
+            "PYTHON.EXE",
+        ):
             with self.subTest(argv0):
                 argv = [argv0, "-p", "hi"]
                 self.assertEqual(cli_mod._maybe_inject_stream_json(argv), argv)
 
-    @unittest.skipUnless(POSIX, "a script named Claude with no extension is "
-                         "only runnable on a POSIX file system")
+    @unittest.skipUnless(
+        POSIX,
+        "a script named Claude with no extension is "
+        "only runnable on a POSIX file system",
+    )
     def test_a_program_really_named_with_capitals_gets_the_flags(self):
         # end to end: the arguments the program receives, through run()
         tmp = _tmp()
@@ -464,26 +543,43 @@ class TestAgentNamesAreCaseInsensitive(unittest.TestCase):
         stub = os.path.join(tmp, "Claude")
         body = "import sys, json; print(json.dumps(sys.argv[1:]))"
         with open(stub, "w", encoding="utf-8", newline="\n") as f:
-            f.write("#!/bin/sh\nexec %s -c %s \"$@\"\n"
-                    % (shlex.quote(PY), shlex.quote(body)))
+            f.write(
+                '#!/bin/sh\nexec %s -c %s "$@"\n' % (shlex.quote(PY), shlex.quote(body))
+            )
         os.chmod(stub, 0o755)
-        rc, out, err = _cli("run", "--quiet", "--history-path",
-                            os.path.join(tmp, "h.jsonl"), "--", stub, "-p", "hi")
-        self.assertEqual(json.loads(out.strip().splitlines()[-1]),
-                         ["-p", "hi"] + STREAM_JSON, (out, err))
+        rc, out, err = _cli(
+            "run",
+            "--quiet",
+            "--history-path",
+            os.path.join(tmp, "h.jsonl"),
+            "--",
+            stub,
+            "-p",
+            "hi",
+        )
+        self.assertEqual(
+            json.loads(out.strip().splitlines()[-1]),
+            ["-p", "hi"] + STREAM_JSON,
+            (out, err),
+        )
 
 
 # ---------------------------------------------------------------------
 # L-3
 
+
 def _setuptools_major() -> int:
     """The major version of the setuptools this interpreter would build the
     sdist with (0 when there is none)."""
-    p = subprocess.run([PY, "-c", "import setuptools; "
-                        "print(setuptools.__version__)"], cwd=REPO,
-                       env=_child_env(), stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, timeout=120,
-                       preexec_fn=_isolate.DEFAULT_SIGNALS)
+    p = subprocess.run(
+        [PY, "-c", "import setuptools; print(setuptools.__version__)"],
+        cwd=REPO,
+        env=_child_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+        preexec_fn=_isolate.DEFAULT_SIGNALS,
+    )
     try:
         return int(p.stdout.decode("ascii", "replace").split(".")[0])
     except ValueError:
@@ -492,8 +588,11 @@ def _setuptools_major() -> int:
 
 def _manifest_lines() -> list:
     with open(os.path.join(REPO, "MANIFEST.in"), encoding="utf-8") as f:
-        return [line.strip() for line in f.read().splitlines()
-                if line.strip() and not line.lstrip().startswith("#")]
+        return [
+            line.strip()
+            for line in f.read().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
 
 
 class TestTheManifest(unittest.TestCase):
@@ -516,13 +615,25 @@ class TestTheSdistRunsItsOwnTests(unittest.TestCase):
         if _setuptools_major() < 77:
             raise unittest.SkipTest(
                 "building an sdist needs the setuptools (>= 77) that "
-                "pyproject.toml asks for; this interpreter has none")
+                "pyproject.toml asks for; this interpreter has none"
+            )
         cls.tmp = _tmp()
         cls.addClassCleanup(_rmtree, cls.tmp)
         src = os.path.join(cls.tmp, "src")
-        shutil.copytree(REPO, src, ignore=shutil.ignore_patterns(
-            ".git", ".venv", "build", "dist", "*.egg-info", ".pytest_cache",
-            "__pycache__", "*.pyc"))
+        shutil.copytree(
+            REPO,
+            src,
+            ignore=shutil.ignore_patterns(
+                ".git",
+                ".venv",
+                "build",
+                "dist",
+                "*.egg-info",
+                ".pytest_cache",
+                "__pycache__",
+                "*.pyc",
+            ),
+        )
         # what a test run leaves in the tree the sdist is built from
         litter = os.path.join(src, "tests", "__pycache__")
         os.makedirs(litter)
@@ -531,10 +642,20 @@ class TestTheSdistRunsItsOwnTests(unittest.TestCase):
         out = os.path.join(cls.tmp, "dist")
         os.makedirs(out)
         p = subprocess.run(
-            [PY, "-c", "import sys, setuptools.build_meta as b; "
-             "print(b.build_sdist(sys.argv[1]))", out], cwd=src,
-            env=_child_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=300, preexec_fn=_isolate.DEFAULT_SIGNALS)
+            [
+                PY,
+                "-c",
+                "import sys, setuptools.build_meta as b; "
+                "print(b.build_sdist(sys.argv[1]))",
+                out,
+            ],
+            cwd=src,
+            env=_child_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=300,
+            preexec_fn=_isolate.DEFAULT_SIGNALS,
+        )
         log = p.stdout.decode("utf-8", "replace")
         assert p.returncode == 0, log
         cls.archive = os.path.join(out, log.strip().splitlines()[-1])
@@ -549,28 +670,37 @@ class TestTheSdistRunsItsOwnTests(unittest.TestCase):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     with open(target, "wb") as f:
                         f.write(tf.extractfile(m).read())
-            cls.names = sorted(m.name.split("/", 1)[1] for m in members
-                               if "/" in m.name)
+            cls.names = sorted(
+                m.name.split("/", 1)[1] for m in members if "/" in m.name
+            )
         cls.root = os.path.join(cls.unpacked, os.listdir(cls.unpacked)[0])
 
     def test_it_holds_every_test_file_and_what_they_import(self):
-        want = ["tests/" + n for n in sorted(os.listdir(
-            os.path.join(REPO, "tests"))) if n.endswith(".py")]
+        want = [
+            "tests/" + n
+            for n in sorted(os.listdir(os.path.join(REPO, "tests")))
+            if n.endswith(".py")
+        ]
         want += ["sim/runaway.py", "README.md", "LICENSE", "pyproject.toml"]
         self.assertIn("tests/_isolate.py", want)
         self.assertEqual([n for n in want if n not in self.names], [])
 
     def test_it_holds_no_compiled_files(self):
-        self.assertEqual([n for n in self.names
-                          if "__pycache__" in n or n.endswith(".pyc")], [])
+        self.assertEqual(
+            [n for n in self.names if "__pycache__" in n or n.endswith(".pyc")], []
+        )
 
     def test_its_tests_run(self):
         # test_history needs both _isolate and the fake agent in sim/
         p = subprocess.run(
-            [PY, "-m", "unittest", "discover", "-s", "tests",
-             "-p", "test_history.py"], cwd=self.root, env=_child_env(),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300,
-            preexec_fn=_isolate.DEFAULT_SIGNALS)
+            [PY, "-m", "unittest", "discover", "-s", "tests", "-p", "test_history.py"],
+            cwd=self.root,
+            env=_child_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=300,
+            preexec_fn=_isolate.DEFAULT_SIGNALS,
+        )
         log = p.stdout.decode("utf-8", "replace")
         self.assertEqual(p.returncode, 0, log)
         self.assertIn("OK", log)
@@ -579,6 +709,7 @@ class TestTheSdistRunsItsOwnTests(unittest.TestCase):
 
 # ---------------------------------------------------------------------
 # L-6, L-7
+
 
 def _readme() -> str:
     with open(os.path.join(REPO, "README.md"), encoding="utf-8") as f:
@@ -590,27 +721,35 @@ def _readme_section(heading: str) -> str:
     text = _readme()
     start = text.index("\n## " + heading)
     end = text.find("\n## ", start + 1)
-    return text[start:end if end != -1 else len(text)]
+    return text[start : end if end != -1 else len(text)]
 
 
 def _run_options() -> list:
     """Every --option of `shortleash run`, from the parser itself."""
     parser = cli_mod._build_parser()
-    subs = [a for a in parser._actions
-            if isinstance(a, argparse._SubParsersAction)][0]
-    return sorted({o for a in subs.choices["run"]._actions
-                   for o in a.option_strings if o.startswith("--")})
+    subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)][0]
+    return sorted(
+        {
+            o
+            for a in subs.choices["run"]._actions
+            for o in a.option_strings
+            if o.startswith("--")
+        }
+    )
 
 
 class TestTheReadmeTellsTheTruth(unittest.TestCase):
     def test_every_option_of_run_is_in_the_readme(self):
         readme = _readme()
         options = _run_options()
-        self.assertIn("--history-path", options)   # the parser was read
+        self.assertIn("--history-path", options)  # the parser was read
         self.assertIn("--fleet-ttl", options)
         # (a word boundary: `--fleet` must not pass on `--fleet-owner`)
-        missing = [o for o in options if o != "--help"
-                   and not re.search(re.escape(o) + r"(?![\w-])", readme)]
+        missing = [
+            o
+            for o in options
+            if o != "--help" and not re.search(re.escape(o) + r"(?![\w-])", readme)
+        ]
         self.assertEqual(missing, [])
 
     def test_quiet_and_history_path_are_explained_not_just_named(self):
@@ -623,14 +762,28 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         self.addCleanup(_rmtree, tmp)
         rp = os.path.join(tmp, "r.json")
         hp = os.path.join(tmp, "h.jsonl")
-        rc, out, err = _cli("run", "--quiet", "--receipt", rp,
-                            "--history-path", hp, "--",
-                            *printer("the-agent-ran"))
-        self.assertEqual((rc, err), (0, ""))     # no banner, no receipt text
+        rc, out, err = _cli(
+            "run",
+            "--quiet",
+            "--receipt",
+            rp,
+            "--history-path",
+            hp,
+            "--",
+            *printer("the-agent-ran"),
+        )
+        self.assertEqual((rc, err), (0, ""))  # no banner, no receipt text
         self.assertIn("the-agent-ran", out)
-        self.assertTrue(os.path.isfile(rp))      # the JSON receipt still is
-        rc, out, err = _cli("run", "--receipt", rp, "--history-path", hp, "--",
-                            *printer("the-agent-ran"))
+        self.assertTrue(os.path.isfile(rp))  # the JSON receipt still is
+        rc, out, err = _cli(
+            "run",
+            "--receipt",
+            rp,
+            "--history-path",
+            hp,
+            "--",
+            *printer("the-agent-ran"),
+        )
         self.assertIn("[shortleash] guarding:", err)
         self.assertIn("shortleash receipt", err)
 
@@ -639,16 +792,30 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         tmp = _tmp()
         self.addCleanup(_rmtree, tmp)
         hp = os.path.join(tmp, "h.jsonl")
-        init = json.dumps({"type": "system", "subtype": "init",
-                           "model": "mystery-model-9", "session_id": "s"})
-        msg = json.dumps({"type": "assistant", "message": {
-            "id": "m1", "model": "mystery-model-9", "content": [],
-            "usage": {"input_tokens": 10, "output_tokens": 5}}})
-        rc, out, err = _cli("run", "--history-path", hp, "--",
-                            *printer(init, msg))
-        self.assertIn("is not in the pricing table", err)   # (not quiet)
-        rc, out, err = _cli("run", "--quiet", "--history-path", hp, "--",
-                            *printer(init, msg))
+        init = json.dumps(
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "mystery-model-9",
+                "session_id": "s",
+            }
+        )
+        msg = json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "m1",
+                    "model": "mystery-model-9",
+                    "content": [],
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                },
+            }
+        )
+        rc, out, err = _cli("run", "--history-path", hp, "--", *printer(init, msg))
+        self.assertIn("is not in the pricing table", err)  # (not quiet)
+        rc, out, err = _cli(
+            "run", "--quiet", "--history-path", hp, "--", *printer(init, msg)
+        )
         self.assertEqual((rc, err), (0, ""))
         # ... while an error is still an error
         rc, out, err = _cli("run", "--quiet", "--", "no-such-program-sl7-xyz")
@@ -659,36 +826,61 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         # banner (not under --quiet); receipt text when the cost shown is an
         # estimate; the JSON receipt always
         said = pricing.PricingTable(rates={}).describe()
-        init = json.dumps({"type": "system", "subtype": "init",
-                           "model": "claude-sonnet-4-5", "session_id": "s"})
-        msg = json.dumps({"type": "assistant", "message": {
-            "id": "m1", "model": "claude-sonnet-4-5", "content": [],
-            "usage": {"input_tokens": 10, "output_tokens": 5}}})
-        result = json.dumps({"type": "result", "subtype": "success",
-                             "is_error": False, "total_cost_usd": 0.25,
-                             "usage": {"input_tokens": 10,
-                                       "output_tokens": 5}})
+        init = json.dumps(
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "claude-sonnet-4-5",
+                "session_id": "s",
+            }
+        )
+        msg = json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "m1",
+                    "model": "claude-sonnet-4-5",
+                    "content": [],
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                },
+            }
+        )
+        result = json.dumps(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "total_cost_usd": 0.25,
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            }
+        )
         tmp = _tmp()
         self.addCleanup(_rmtree, tmp)
         hp = os.path.join(tmp, "h.jsonl")
-        for name, lines, in_text in (("estimated", (init, msg), True),
-                                     ("reported", (init, msg, result), False),
-                                     ("no telemetry", ("hello",), False)):
+        for name, lines, in_text in (
+            ("estimated", (init, msg), True),
+            ("reported", (init, msg, result), False),
+            ("no telemetry", ("hello",), False),
+        ):
             with self.subTest(cost=name):
                 rp = os.path.join(tmp, name.replace(" ", "-") + ".json")
-                rc, out, err = _cli("run", "--receipt", rp, "--history-path",
-                                    hp, "--", *printer(*lines))
+                rc, out, err = _cli(
+                    "run", "--receipt", rp, "--history-path", hp, "--", *printer(*lines)
+                )
                 self.assertIn("[shortleash] pricing: " + said, err)  # banner
-                receipt_text = err[err.index("shortleash receipt"):]
-                self.assertEqual("  pricing:   " + said in receipt_text,
-                                 in_text)
+                receipt_text = err[err.index("shortleash receipt") :]
+                self.assertEqual("  pricing:   " + said in receipt_text, in_text)
                 with open(rp, encoding="utf-8") as f:
                     rec = json.load(f)
-                self.assertEqual(rec["pricing"],
-                                 {"as_of": pricing.PRICING_AS_OF,
-                                  "source": "built-in fallback table"})
+                self.assertEqual(
+                    rec["pricing"],
+                    {
+                        "as_of": pricing.PRICING_AS_OF,
+                        "source": "built-in fallback table",
+                    },
+                )
         rc, out, err = _cli("run", "--quiet", "--", *printer("hello"))
-        self.assertEqual(err, "")                    # no banner under --quiet
+        self.assertEqual(err, "")  # no banner under --quiet
 
     def test_the_readme_names_every_suffix_the_code_strips(self):
         # one list, the same wherever the README gives it (agent names are
@@ -701,8 +893,9 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
                 for argv0 in ("claude" + suffix, "CLAUDE" + suffix.upper()):
                     self.assertEqual(agent_name(argv0), "claude")
                     argv = [argv0, "-p", "hi"]
-                    self.assertEqual(cli_mod._maybe_inject_stream_json(argv),
-                                     argv + STREAM_JSON)
+                    self.assertEqual(
+                        cli_mod._maybe_inject_stream_json(argv), argv + STREAM_JSON
+                    )
         self.assertNotIn("`.exe`, `.cmd` or `.bat`", flat)
 
     def test_the_readme_does_not_overclaim_the_pricing_line(self):
@@ -712,8 +905,7 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         self.assertIn("whenever the cost it shows is an estimate", flat)
         # the receipt example shows the line a real estimated run prints
         lines = readme.splitlines()
-        i = next(n for n, line in enumerate(lines)
-                 if line.startswith("  duration:  "))
+        i = next(n for n, line in enumerate(lines) if line.startswith("  duration:  "))
         said = pricing.PricingTable(rates={}).describe()
         self.assertEqual(lines[i + 1], "  pricing:   " + said)
 
@@ -721,20 +913,29 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         tmp = _tmp()
         self.addCleanup(_rmtree, tmp)
         hp = os.path.join(tmp, "elsewhere", "h.jsonl")
-        report = json.dumps({"type": "result", "subtype": "success",
-                             "is_error": False, "total_cost_usd": 0.25,
-                             "usage": {"input_tokens": 10,
-                                       "output_tokens": 5}})
-        default = history_mod.default_history_path()   # (other tests use it)
+        report = json.dumps(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "total_cost_usd": 0.25,
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            }
+        )
+        default = history_mod.default_history_path()  # (other tests use it)
         size = os.path.getsize(default) if os.path.exists(default) else 0
         for _ in range(2):
-            rc, out, err = _cli("run", "--quiet", "--history-path", hp, "--",
-                                *printer(report))
+            rc, out, err = _cli(
+                "run", "--quiet", "--history-path", hp, "--", *printer(report)
+            )
             self.assertEqual(rc, 0, err)
         with open(hp, encoding="utf-8") as f:
             self.assertEqual(len(f.read().splitlines()), 2)
-        self.assertEqual(os.path.getsize(default) if os.path.exists(default)
-                         else 0, size, "the default history was written to")
+        self.assertEqual(
+            os.path.getsize(default) if os.path.exists(default) else 0,
+            size,
+            "the default history was written to",
+        )
         # ... and the baseline is learned from it
         base = history_mod.baseline(agent_name(PY), path=hp, min_runs=2)
         self.assertEqual(base["runs"], 2)
@@ -752,11 +953,25 @@ class TestTheReadmeTellsTheTruth(unittest.TestCase):
         self.assertIn("total_cost_usd", limits)
         # ... and it is so: a different model named on an assistant event is
         # not read, everything is priced at the init model's rate
-        init = json.dumps({"type": "system", "subtype": "init",
-                           "model": "claude-haiku-4-5", "session_id": "s"})
-        msg = json.dumps({"type": "assistant", "message": {
-            "id": "m1", "model": "claude-opus-4-1", "content": [],
-            "usage": {"input_tokens": 1000000}}})
+        init = json.dumps(
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "claude-haiku-4-5",
+                "session_id": "s",
+            }
+        )
+        msg = json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "m1",
+                    "model": "claude-opus-4-1",
+                    "content": [],
+                    "usage": {"input_tokens": 1000000},
+                },
+            }
+        )
         g = Guard(budget=1000.0, quiet=True)
         tmp = _tmp()
         self.addCleanup(_rmtree, tmp)
@@ -774,16 +989,18 @@ class TestTheFleetExampleAndTtl(unittest.TestCase):
     def setUp(self):
         self.tmp = _tmp()
         self.addCleanup(_rmtree, self.tmp)
-        patcher = mock.patch.object(fleet_mod, "DB_PATH",
-                                    os.path.join(self.tmp, "fleet.db"))
+        patcher = mock.patch.object(
+            fleet_mod, "DB_PATH", os.path.join(self.tmp, "fleet.db")
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def _claim(self, owner):
         conn = fleet_mod.connect()
         try:
-            res = fleet_mod.claim(conn, [self.tmp], owner=owner,
-                                  note="shortleash run: claude", ttl=1800)
+            res = fleet_mod.claim(
+                conn, [self.tmp], owner=owner, note="shortleash run: claude", ttl=1800
+            )
         finally:
             conn.close()
         self.assertTrue(res["ok"])
@@ -796,55 +1013,78 @@ class TestTheFleetExampleAndTtl(unittest.TestCase):
 
     def test_fleet_list_shows_the_owner_or_a_question_mark(self):
         cid = self._claim("dan")
-        self.assertRegex(self._listed()[0],
-                         r"^%s  .+  held by dan  \(\d+s left\)  \u2014 "
-                         r"shortleash run: claude$" % cid)
+        self.assertRegex(
+            self._listed()[0],
+            r"^%s  .+  held by dan  \(\d+s left\)  \u2014 "
+            r"shortleash run: claude$" % cid,
+        )
         conn = fleet_mod.connect()
         try:
             fleet_mod.release(conn, cid)
         finally:
             conn.close()
-        self._claim("")                       # no --fleet-owner given
+        self._claim("")  # no --fleet-owner given
         self.assertIn("  held by ?  (", self._listed()[0])
 
     def test_the_readme_example_gives_the_owner_it_shows(self):
         readme = _readme()
         start = readme.index("shortleash run --fleet")
-        example = readme[start:readme.index("```", start)]
+        example = readme[start : readme.index("```", start)]
         self.assertIn("held by alice", example)
         self.assertIn("--fleet-owner alice", example)
-        self.assertIn("held by ?", readme)         # and the default is said
+        self.assertIn("held by ?", readme)  # and the default is said
 
     def test_ttl_outside_its_range_is_refused_before_anything_runs(self):
         for bad in ("0", "-1", "86401", "1000000000"):
-            for fleet in (["--fleet"], []):        # with or without --fleet
+            for fleet in (["--fleet"], []):  # with or without --fleet
                 with self.subTest(ttl=bad, fleet=bool(fleet)):
-                    rc, out, err = _cli("run", *fleet, "--fleet-ttl", bad,
-                                        "--quiet", "--", *printer("ran"))
+                    rc, out, err = _cli(
+                        "run",
+                        *fleet,
+                        "--fleet-ttl",
+                        bad,
+                        "--quiet",
+                        "--",
+                        *printer("ran"),
+                    )
                     self.assertEqual((rc, out), (2, ""))
-                    self.assertIn("--fleet-ttl must be between 1 and 86400",
-                                  err)
+                    self.assertIn("--fleet-ttl must be between 1 and 86400", err)
                     self.assertIn(f"(got {bad})", err)
 
     def test_ttl_at_both_ends_of_its_range_is_accepted(self):
         for ok in ("1", "86400"):
             with self.subTest(ttl=ok):
-                rc, out, err = _cli("run", "--fleet", "--fleet-ttl", ok,
-                                    "--claim", self.tmp, "--quiet", "--",
-                                    *printer("the-agent-ran"))
+                rc, out, err = _cli(
+                    "run",
+                    "--fleet",
+                    "--fleet-ttl",
+                    ok,
+                    "--claim",
+                    self.tmp,
+                    "--quiet",
+                    "--",
+                    *printer("the-agent-ran"),
+                )
                 self.assertEqual((rc, err), (0, ""))
                 self.assertIn("the-agent-ran", out)
 
     def test_quiet_keeps_the_fleet_warning_and_drops_the_claim_id(self):
         # (what the README says --quiet leaves in, and out)
         self._claim("somebody-else")
-        rc, out, err = _cli("run", "--fleet", "--claim", self.tmp, "--quiet",
-                            "--", *printer("the-agent-ran"))
+        rc, out, err = _cli(
+            "run",
+            "--fleet",
+            "--claim",
+            self.tmp,
+            "--quiet",
+            "--",
+            *printer("the-agent-ran"),
+        )
         self.assertEqual(rc, 0)
         self.assertIn("the-agent-ran", out)
         self.assertIn("fleet WARNING: paths already claimed", err)
         self.assertIn("held by somebody-else", err)
-        self.assertNotIn("fleet claim ", err)        # no claim-id line
+        self.assertNotIn("fleet claim ", err)  # no claim-id line
 
     def test_help_and_readme_state_the_range(self):
         rc, out, err = _cli("run", "--help")
@@ -859,13 +1099,14 @@ class TestTheVersionIsWrittenWhereTheReadmeSaysIt(unittest.TestCase):
     is written is the README's limits heading."""
 
     def test_the_limits_heading_names_the_version_of_the_package(self):
-        self.assertIn("\n## Scope / limits (v%s)\n" % shortleash.__version__,
-                      _readme())
+        self.assertIn("\n## Scope / limits (v%s)\n" % shortleash.__version__, _readme())
 
     def test_the_limits_say_what_this_version_was_run_on(self):
         # (a release that is not rewritten for must not inherit the claim)
-        self.assertIn("**What %s was run on:**" % shortleash.__version__,
-                      _readme_section("Scope / limits"))
+        self.assertIn(
+            "**What %s was run on:**" % shortleash.__version__,
+            _readme_section("Scope / limits"),
+        )
 
 
 if __name__ == "__main__":

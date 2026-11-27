@@ -44,3 +44,14 @@ packages = ["shortleash"]
 
 [project.scripts]
 shortleash = "shortleash.cli:main"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+# E501: the formatter wraps code; long strings/URLs are left alone.
+# UP031/UP022: printf-style and stdout=PIPE rewrites are not behaviour-neutral
+# to do blind; left for a deliberate pass.
+# UP036: version-block check we keep for clarity.
+ignore = ["E501", "UP031", "UP022", "UP036"]

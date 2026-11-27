@@ -39,8 +39,7 @@ UNSAFE_CMD_CHARS = '"%!^&|<>\n\r'
 _SHIM_SUFFIXES = (".cmd", ".bat")
 _SHIM_MAX_BYTES = 64 * 1024
 # npm's cmd-shim writes:  "%_prog%"  "%dp0%\node_modules\@scope\pkg\cli.js" %*
-_SHIM_SCRIPT_RE = re.compile(r'%dp0%[\\/]?([^"%\r\n]+?\.(?:c|m)?js)"',
-                             re.IGNORECASE)
+_SHIM_SCRIPT_RE = re.compile(r'%dp0%[\\/]?([^"%\r\n]+?\.(?:c|m)?js)"', re.IGNORECASE)
 
 
 class LaunchError(Exception):
@@ -89,8 +88,9 @@ def resolve_npm_shim(shim_path: str, which=shutil.which) -> list[str] | None:
     return [node, script]
 
 
-def resolve_command(argv: list[str], windows: bool | None = None,
-                    which=shutil.which) -> list[str]:
+def resolve_command(
+    argv: list[str], windows: bool | None = None, which=shutil.which
+) -> list[str]:
     """Return the argv to hand to subprocess.Popen.
 
     argv[0] is resolved through `which` (PATHEXT-aware on Windows). On
@@ -121,5 +121,6 @@ def resolve_command(argv: list[str], windows: bool | None = None,
             f"argument {idx + 1} contains {shown!r}, which cmd.exe would "
             f"expand or interpret (BatBadBut-class argument injection). "
             f"Run the program's .exe or .js entry point directly, or remove "
-            f"the character(s) {UNSAFE_CMD_CHARS.strip()!r} from the argument.")
+            f"the character(s) {UNSAFE_CMD_CHARS.strip()!r} from the argument."
+        )
     return cmd

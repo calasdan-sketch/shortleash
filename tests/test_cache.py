@@ -69,17 +69,21 @@ class TestRestructure(unittest.TestCase):
             self.assertGreater(static_end, 0)
             for name in names:
                 token = "{{" + name + "}}"
-                self.assertEqual(out.count(token), 1,
-                                 f"{token} should appear exactly once "
-                                 f"for input {text!r}")
-                self.assertGreater(out.find(token), static_end,
-                                   f"{token} should sit below the breakpoint")
+                self.assertEqual(
+                    out.count(token),
+                    1,
+                    f"{token} should appear exactly once for input {text!r}",
+                )
+                self.assertGreater(
+                    out.find(token),
+                    static_end,
+                    f"{token} should sit below the breakpoint",
+                )
 
 
 class TestUnicodePlaceholders(unittest.TestCase):
     def test_find_unicode(self):
-        self.assertEqual(cacheopt.find_placeholders("Bonjour {{naïve}}!"),
-                         ["naïve"])
+        self.assertEqual(cacheopt.find_placeholders("Bonjour {{naïve}}!"), ["naïve"])
 
     def test_restructure_unicode(self):
         out, _ = cacheopt.restructure("Bonjour {{naïve}}, rôle: {{rôle}}.")
@@ -129,8 +133,7 @@ class TestCLI(unittest.TestCase):
         p = self._prompt("You are a {{role}}.\nUser: {{input}}")
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = cli_mod.main(["cache", "make", "-i", p,
-                                 "--provider", "openai"])
+            code = cli_mod.main(["cache", "make", "-i", p, "--provider", "openai"])
         out = buf.getvalue()
         self.assertEqual(code, 0)
         self.assertIn("OPTIMIZED PROMPT", out)

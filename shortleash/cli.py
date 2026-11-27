@@ -13,30 +13,34 @@ Subcommands:
 """
 
 import argparse
-import errno
 import atexit
-import math
-import os
-import sys
-
-from . import cacheopt
-from . import fleet as fleet_mod
-from . import guard as guard_mod
 import codecs
 import datetime
+import errno
+import math
+import os
 import shutil
+import sys
 import tempfile
 
-from . import paths
-from . import pricing
-from . import __version__
+from . import __version__, cacheopt, paths, pricing
+from . import fleet as fleet_mod
+from . import guard as guard_mod
 
 DEFAULT_ANOMALY = 3.0
 
 
 CONSOLE_ERRORS = "shortleash_ascii"
-_ASCII_MAP = {"─": "-", "—": "-", "–": "-", "✓": "v",
-              "‘": "'", "’": "'", "“": '"', "”": '"'}
+_ASCII_MAP = {
+    "─": "-",
+    "—": "-",
+    "–": "-",
+    "✓": "v",
+    "‘": "'",
+    "’": "'",
+    "“": '"',
+    "”": '"',
+}
 
 
 def _console_fallback(exc):
@@ -44,7 +48,7 @@ def _console_fallback(exc):
     (or ?), not the \u2500 escapes Python's stderr prints by default."""
     if not isinstance(exc, UnicodeEncodeError):
         raise exc
-    bad = exc.object[exc.start:exc.end]
+    bad = exc.object[exc.start : exc.end]
     return "".join(_ASCII_MAP.get(c, "?") for c in bad), exc.end
 
 
@@ -66,8 +70,11 @@ def _harden_streams() -> None:
         # on stdout is left alone): on stderr it would print ─ for the
         # receipt's rule line.
         lenient = ("backslashreplace",) if stream is sys.stderr else ()
-        if reconfigure is None or getattr(stream, "errors", None) not in (
-                "strict", "surrogateescape") + lenient:
+        if (
+            reconfigure is None
+            or getattr(stream, "errors", None)
+            not in ("strict", "surrogateescape") + lenient
+        ):
             continue
         try:
             _register_console_fallback()
@@ -78,72 +85,141 @@ def _harden_streams() -> None:
 
 def _add_run_parser(sub) -> None:
     r = sub.add_parser("run", help="Run a command under guardrails.")
-    r.add_argument("--budget", type=float, default=None,
-                   help="Max estimated spend in USD before the run is killed "
-                        "(a finite number >= 0).")
-    r.add_argument("--max-spawns", type=int, default=None,
-                   help="Max subagent spawns before the run is killed.")
-    r.add_argument("--max-tokens", type=int, default=None,
-                   help="Max total tokens (in+out+cache) before the run is killed.")
-    r.add_argument("--timeout", type=float, default=None,
-                   help="Max wall-clock seconds before the run is killed "
-                        "(a finite number > 0).")
-    r.add_argument("--grace-period", type=float, default=5.0,
-                   help="Seconds between SIGTERM and SIGKILL on breach "
-                        "(POSIX; Windows force-kills the tree at once), "
-                        "and how long to wait for stray child processes "
-                        "after the command exits (a finite number >= 0).")
-    r.add_argument("--pricing", type=str, default=None,
-                   help="JSON file overriding the fallback pricing table "
-                        f"(or set ${pricing.PRICING_ENV}). The built-in "
-                        f"table is as of {pricing.PRICING_AS_OF} — verify "
-                        "against provider pricing.")
-    r.add_argument("--receipt", type=str, default=None,
-                   help="Write the per-run receipt JSON to this path.")
-    r.add_argument("--redact-prompt", action="store_true",
-                   help="Replace the prompt (the argument after -p/--print/"
-                        "--prompt) with <redacted> in the receipt. Prompts "
-                        "are stored verbatim otherwise.")
-    r.add_argument("--quiet", action="store_true",
-                   help="Leave the startup banner, the human-readable "
-                        "receipt and the one-line notices off stderr. The "
-                        "agent's output, the --receipt JSON, errors and "
-                        "fleet warnings are not affected.")
-    r.add_argument("--anomaly", type=float, default=None, nargs="?",
-                   const=DEFAULT_ANOMALY, metavar="MULT",
-                   help="Opt in to anomaly mode: trip when live cost/tokens "
-                        f"exceed MULT x the historical median for this agent "
-                        f"(MULT defaults to {DEFAULT_ANOMALY}). Arms only "
-                        "after --min-history past runs. Off unless given.")
-    r.add_argument("--no-anomaly", action="store_true",
-                   help="Accepted for compatibility: anomaly mode is already "
-                        "off unless --anomaly is given.")
-    r.add_argument("--profile", type=str, default="",
-                   help="Baseline grouping key (default: the agent binary's "
-                        "name in lower case, without .exe/.cmd/.bat/.com/"
-                        ".ps1).")
-    r.add_argument("--history-path", type=str, default=None, metavar="FILE",
-                   help="File that finished runs are recorded in and that "
-                        "--anomaly reads its baseline from (default: "
-                        "history.jsonl in ~/.shortleash, or in "
-                        "$SHORTLEASH_HOME).")
-    r.add_argument("--min-history", type=int, default=5,
-                   help="Past runs needed before anomaly mode arms (at least "
-                        "1: the baseline is the median of them; default 5).")
-    r.add_argument("--fleet", action="store_true",
-                   help="Hold a fleet claim on paths for the run (merged "
-                        "from claimlock): warns on conflict, releases on "
-                        "exit. Default claim: the current directory.")
-    r.add_argument("--claim", nargs="+", default=None, metavar="PATH",
-                   help="Paths to claim with --fleet (default: cwd).")
-    r.add_argument("--fleet-owner", default="",
-                   help="Owner label on the fleet claim.")
-    r.add_argument("--fleet-ttl", type=int, default=fleet_mod.DEFAULT_TTL,
-                   help=f"Claim TTL in seconds, 1 to {fleet_mod.MAX_TTL} "
-                        f"(default {fleet_mod.DEFAULT_TTL}); a value outside "
-                        "that range is refused.")
-    r.add_argument("command", nargs=argparse.REMAINDER,
-                   help="Command to run, after -- : shortleash run --budget 2 -- claude -p ...")
+    r.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="Max estimated spend in USD before the run is killed "
+        "(a finite number >= 0).",
+    )
+    r.add_argument(
+        "--max-spawns",
+        type=int,
+        default=None,
+        help="Max subagent spawns before the run is killed.",
+    )
+    r.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Max total tokens (in+out+cache) before the run is killed.",
+    )
+    r.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="Max wall-clock seconds before the run is killed (a finite number > 0).",
+    )
+    r.add_argument(
+        "--grace-period",
+        type=float,
+        default=5.0,
+        help="Seconds between SIGTERM and SIGKILL on breach "
+        "(POSIX; Windows force-kills the tree at once), "
+        "and how long to wait for stray child processes "
+        "after the command exits (a finite number >= 0).",
+    )
+    r.add_argument(
+        "--pricing",
+        type=str,
+        default=None,
+        help="JSON file overriding the fallback pricing table "
+        f"(or set ${pricing.PRICING_ENV}). The built-in "
+        f"table is as of {pricing.PRICING_AS_OF} — verify "
+        "against provider pricing.",
+    )
+    r.add_argument(
+        "--receipt",
+        type=str,
+        default=None,
+        help="Write the per-run receipt JSON to this path.",
+    )
+    r.add_argument(
+        "--redact-prompt",
+        action="store_true",
+        help="Replace the prompt (the argument after -p/--print/"
+        "--prompt) with <redacted> in the receipt. Prompts "
+        "are stored verbatim otherwise.",
+    )
+    r.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Leave the startup banner, the human-readable "
+        "receipt and the one-line notices off stderr. The "
+        "agent's output, the --receipt JSON, errors and "
+        "fleet warnings are not affected.",
+    )
+    r.add_argument(
+        "--anomaly",
+        type=float,
+        default=None,
+        nargs="?",
+        const=DEFAULT_ANOMALY,
+        metavar="MULT",
+        help="Opt in to anomaly mode: trip when live cost/tokens "
+        f"exceed MULT x the historical median for this agent "
+        f"(MULT defaults to {DEFAULT_ANOMALY}). Arms only "
+        "after --min-history past runs. Off unless given.",
+    )
+    r.add_argument(
+        "--no-anomaly",
+        action="store_true",
+        help="Accepted for compatibility: anomaly mode is already "
+        "off unless --anomaly is given.",
+    )
+    r.add_argument(
+        "--profile",
+        type=str,
+        default="",
+        help="Baseline grouping key (default: the agent binary's "
+        "name in lower case, without .exe/.cmd/.bat/.com/"
+        ".ps1).",
+    )
+    r.add_argument(
+        "--history-path",
+        type=str,
+        default=None,
+        metavar="FILE",
+        help="File that finished runs are recorded in and that "
+        "--anomaly reads its baseline from (default: "
+        "history.jsonl in ~/.shortleash, or in "
+        "$SHORTLEASH_HOME).",
+    )
+    r.add_argument(
+        "--min-history",
+        type=int,
+        default=5,
+        help="Past runs needed before anomaly mode arms (at least "
+        "1: the baseline is the median of them; default 5).",
+    )
+    r.add_argument(
+        "--fleet",
+        action="store_true",
+        help="Hold a fleet claim on paths for the run (merged "
+        "from claimlock): warns on conflict, releases on "
+        "exit. Default claim: the current directory.",
+    )
+    r.add_argument(
+        "--claim",
+        nargs="+",
+        default=None,
+        metavar="PATH",
+        help="Paths to claim with --fleet (default: cwd).",
+    )
+    r.add_argument("--fleet-owner", default="", help="Owner label on the fleet claim.")
+    r.add_argument(
+        "--fleet-ttl",
+        type=int,
+        default=fleet_mod.DEFAULT_TTL,
+        help=f"Claim TTL in seconds, 1 to {fleet_mod.MAX_TTL} "
+        f"(default {fleet_mod.DEFAULT_TTL}); a value outside "
+        "that range is refused.",
+    )
+    r.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="Command to run, after -- : shortleash run --budget 2 -- claude -p ...",
+    )
 
 
 def _add_fleet_parser(sub) -> None:
@@ -155,21 +231,41 @@ def _add_fleet_parser(sub) -> None:
 def _add_cache_parser(sub) -> None:
     # A separate helper that happens to live in this package: it never
     # touches the leash, the receipt or the history.
-    c = sub.add_parser("cache", help="Prompt-caching optimizer (separate "
-                                     "helper, unrelated to the leash).")
+    c = sub.add_parser(
+        "cache",
+        help="Prompt-caching optimizer (separate helper, unrelated to the leash).",
+    )
     csub = c.add_subparsers(dest="cache_cmd", required=True)
     csub.add_parser("guide", help="Provider caching docs + the core rule.")
     ck = csub.add_parser("check", help="Report how cacheable a prompt is.")
-    ck.add_argument("-i", "--in", dest="in_file", required=True,
-                    help="Prompt file with {{variables}}.")
+    ck.add_argument(
+        "-i",
+        "--in",
+        dest="in_file",
+        required=True,
+        help="Prompt file with {{variables}}.",
+    )
     cm = csub.add_parser("make", help="Restructure a prompt for caching.")
-    cm.add_argument("-i", "--in", dest="in_file", required=True,
-                    help="Prompt file with {{variables}}.")
-    cm.add_argument("-o", "--out", dest="out_file", default=None,
-                    help="Write optimized prompt here (default: stdout).")
-    cm.add_argument("--provider", default="all",
-                    choices=["all", "anthropic", "openai", "gemini", "deepseek"],
-                    help="Emit integration snippet for provider(s).")
+    cm.add_argument(
+        "-i",
+        "--in",
+        dest="in_file",
+        required=True,
+        help="Prompt file with {{variables}}.",
+    )
+    cm.add_argument(
+        "-o",
+        "--out",
+        dest="out_file",
+        default=None,
+        help="Write optimized prompt here (default: stdout).",
+    )
+    cm.add_argument(
+        "--provider",
+        default="all",
+        choices=["all", "anthropic", "openai", "gemini", "deepseek"],
+        help="Emit integration snippet for provider(s).",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -188,16 +284,20 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--version", action="version",
-                   version=f"%(prog)s {__version__}")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     _add_run_parser(sub)
     _add_fleet_parser(sub)
     _add_cache_parser(sub)
-    sub.add_parser("demo", help="See the leash stop a fake runaway agent "
-                   "(no agent, no API, no cost).")
-    sub.add_parser("check", help="Check this machine: Python, claude on "
-                   "PATH, state folder, how old the price table is.")
+    sub.add_parser(
+        "demo",
+        help="See the leash stop a fake runaway agent (no agent, no API, no cost).",
+    )
+    sub.add_parser(
+        "check",
+        help="Check this machine: Python, claude on "
+        "PATH, state folder, how old the price table is.",
+    )
     return p
 
 
@@ -227,22 +327,36 @@ def _cmd_demo(args) -> int:
     product working. Nothing is spent and nothing is written to history."""
     sys.stderr.write(
         "[shortleash demo] A made-up agent (no real agent, no API, no cost) "
-        "keeps getting\n  more expensive. ShortLeash is told: stop at $0.50.\n\n")
+        "keeps getting\n  more expensive. ShortLeash is told: stop at $0.50.\n\n"
+    )
     tmp = tempfile.mkdtemp(prefix="shortleash-demo-")
     try:
-        rc = main(["run", "--budget", "0.50", "--no-anomaly", "--history-path",
-                   os.path.join(tmp, "h.jsonl"), "--", sys.executable, "-m",
-                   "shortleash._demo_agent"])
+        rc = main(
+            [
+                "run",
+                "--budget",
+                "0.50",
+                "--no-anomaly",
+                "--history-path",
+                os.path.join(tmp, "h.jsonl"),
+                "--",
+                sys.executable,
+                "-m",
+                "shortleash._demo_agent",
+            ]
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if rc == 124:
         sys.stderr.write(
             "\n[shortleash demo] That is the product: the run was killed at "
             "the cap, not\n  warned about. Use it on a real agent:\n"
-            "    shortleash run --budget 2.00 -- claude -p \"your task\"\n")
+            '    shortleash run --budget 2.00 -- claude -p "your task"\n'
+        )
         return 0
-    sys.stderr.write(f"\n[shortleash demo] expected the budget stop (exit 124), "
-                     f"got exit {rc}.\n")
+    sys.stderr.write(
+        f"\n[shortleash demo] expected the budget stop (exit 124), got exit {rc}.\n"
+    )
     return rc or 1
 
 
@@ -265,13 +379,17 @@ def _prices_stale(as_of: str) -> bool:
 
 def _cmd_check(args) -> int:
     problems = 0
-    print(f"python         : {sys.version.split()[0]} "
-          f"({'ok' if sys.version_info >= (3, 10) else 'needs 3.10+'})")
+    print(
+        f"python         : {sys.version.split()[0]} "
+        f"({'ok' if sys.version_info >= (3, 10) else 'needs 3.10+'})"
+    )
     if sys.version_info < (3, 10):
         problems += 1
     claude = shutil.which("claude")
-    print("claude         : " + (claude or "not found on PATH (fine unless "
-                                 "you guard claude)"))
+    print(
+        "claude         : "
+        + (claude or "not found on PATH (fine unless you guard claude)")
+    )
     state = paths.state_dir()
     try:
         os.makedirs(state, exist_ok=True)
@@ -284,13 +402,11 @@ def _cmd_check(args) -> int:
         print(f"state folder   : {state} - cannot write: {e}")
         problems += 1
     age = _price_age_days(pricing.PRICING_AS_OF)
-    note = ("age unknown" if age is None else f"{age} days old")
+    note = "age unknown" if age is None else f"{age} days old"
     if _prices_stale(pricing.PRICING_AS_OF):
-        note += (" - OLD: check the provider price list and pass "
-                 "--pricing FILE")
+        note += " - OLD: check the provider price list and pass --pricing FILE"
     print(f"price table    : built-in, as of {pricing.PRICING_AS_OF} ({note})")
-    print("\nAll good." if not problems else
-          f"\n{problems} problem(s) found.")
+    print("\nAll good." if not problems else f"\n{problems} problem(s) found.")
     return 1 if problems else 0
 
 
@@ -313,26 +429,31 @@ def _cmd_cache(args) -> int:
         a = cacheopt.analyze(text)
         print(f"\n  cache check: {args.in_file}\n")
         print(f"    placeholders : {', '.join(a['placeholders']) or 'none'}")
-        print(f"    static chars : {a['static_chars']}/{a['total_chars']} "
-              f"({a['static_ratio']:.0%} static)")
+        print(
+            f"    static chars : {a['static_chars']}/{a['total_chars']} "
+            f"({a['static_ratio']:.0%} static)"
+        )
         if a["n_placeholders"] == 0:
             print("    verdict      : fully cacheable already ✓")
         elif a["static_ratio"] >= 0.7:
-            print("    verdict      : good shape — run `cache make` to "
-                  "lock it in ✓")
+            print("    verdict      : good shape — run `cache make` to lock it in ✓")
         else:
-            print("    verdict      : leaky — most of the prompt changes per "
-                  "request; `cache make` can help")
+            print(
+                "    verdict      : leaky — most of the prompt changes per "
+                "request; `cache make` can help"
+            )
         print()
         return 0
     # make
     optimized, notes = cacheopt.restructure(text)
-    out = ["", "  OPTIMIZED PROMPT", "  " + "─" * 40, optimized,
-           "  " + "─" * 40]
+    out = ["", "  OPTIMIZED PROMPT", "  " + "─" * 40, optimized, "  " + "─" * 40]
     for n in notes:
         out.append(f"  note: {n}")
-    providers = (["anthropic", "openai", "gemini", "deepseek"]
-                 if args.provider == "all" else [args.provider])
+    providers = (
+        ["anthropic", "openai", "gemini", "deepseek"]
+        if args.provider == "all"
+        else [args.provider]
+    )
     for prov in providers:
         out += ["", f"  ── {prov} ──", cacheopt.provider_snippet(prov)]
     rendered = "\n".join(out)
@@ -362,15 +483,19 @@ def _cmd_fleet(args) -> int:
         print(f"shortleash: error: {e}", file=sys.stderr)
         return 2
     except fleet_mod.db_errors() as e:
-        print(f"shortleash: error: the fleet database is unusable "
-              f"({_fleet_db()}): {e}", file=sys.stderr)
+        print(
+            f"shortleash: error: the fleet database is unusable ({_fleet_db()}): {e}",
+            file=sys.stderr,
+        )
         return 1
     if not claims:
         print("no active fleet claims")
         return 0
     for c in claims:
-        line = (f"{c['claim_id']}  {c['path']}  held by "
-                f"{c['owner'] or '?'}  ({c['ttl_left']}s left)")
+        line = (
+            f"{c['claim_id']}  {c['path']}  held by "
+            f"{c['owner'] or '?'}  ({c['ttl_left']}s left)"
+        )
         if c["note"]:
             line += f"  — {c['note']}"
         print(line)
@@ -415,8 +540,11 @@ def _pipe_gone(exc: BaseException) -> bool:
         return False
     if exc.errno == errno.EPIPE:
         return True
-    return (_WINDOWS and exc.errno == errno.EINVAL
-            and getattr(exc, "filename", None) is None)
+    return (
+        _WINDOWS
+        and exc.errno == errno.EINVAL
+        and getattr(exc, "filename", None) is None
+    )
 
 
 def _stdout_gone() -> None:
@@ -465,18 +593,22 @@ def main(argv: list[str] | None = None) -> int:
         # A cap that is NaN or infinite compares False with everything: it
         # would never trip, yet the banner and the receipt would list it as
         # enforced. Refuse it before anything is spent.
-        for flag, value in (("--budget", args.budget),
-                            ("--timeout", args.timeout),
-                            ("--grace-period", args.grace_period),
-                            ("--anomaly", args.anomaly)):
+        for flag, value in (
+            ("--budget", args.budget),
+            ("--timeout", args.timeout),
+            ("--grace-period", args.grace_period),
+            ("--anomaly", args.anomaly),
+        ):
             if value is not None and not math.isfinite(value):
                 parser.error(f"{flag} must be a finite number (got {value:g})")
         # Guardrail caps must be non-negative; a negative cap would either
         # trip every run instantly or (worse) disable the check silently.
-        for flag, value in (("--budget", args.budget),
-                            ("--max-spawns", args.max_spawns),
-                            ("--max-tokens", args.max_tokens),
-                            ("--grace-period", args.grace_period)):
+        for flag, value in (
+            ("--budget", args.budget),
+            ("--max-spawns", args.max_spawns),
+            ("--max-tokens", args.max_tokens),
+            ("--grace-period", args.grace_period),
+        ):
             if value is not None and value < 0:
                 parser.error(f"{flag} must be >= 0 (got {value})")
         # A zero timeout would trip the instant the child starts.
@@ -492,8 +624,10 @@ def main(argv: list[str] | None = None) -> int:
         # used to cut a larger value down without a word. Say so instead,
         # whether or not --fleet is given (every option is checked up front).
         if not 1 <= args.fleet_ttl <= fleet_mod.MAX_TTL:
-            parser.error(f"--fleet-ttl must be between 1 and "
-                         f"{fleet_mod.MAX_TTL} seconds (got {args.fleet_ttl})")
+            parser.error(
+                f"--fleet-ttl must be between 1 and "
+                f"{fleet_mod.MAX_TTL} seconds (got {args.fleet_ttl})"
+            )
         if args.no_anomaly:
             args.anomaly = None
         # argparse puts everything after `--` in `command`, possibly
@@ -502,18 +636,23 @@ def main(argv: list[str] | None = None) -> int:
         if cmd and cmd[0] == "--":
             cmd = cmd[1:]
         if not cmd:
-            parser.error("no command given: shortleash run [options] -- <command>\n"
-                         "  example: shortleash run --budget 2.00 -- claude -p your-task\n"
-                         "  or try the free demo: shortleash demo")
+            parser.error(
+                "no command given: shortleash run [options] -- <command>\n"
+                "  example: shortleash run --budget 2.00 -- claude -p your-task\n"
+                "  or try the free demo: shortleash demo"
+            )
         cmd = _maybe_inject_stream_json(cmd)
 
         try:
             pricing_table = pricing.load_table(args.pricing)
         except (OSError, ValueError) as e:
             # json.JSONDecodeError is a ValueError; never dump a traceback.
-            print(f"shortleash: error: can't load pricing file "
-                  f"{args.pricing or os.environ.get(pricing.PRICING_ENV)}: "
-                  f"{e}", file=sys.stderr)
+            print(
+                f"shortleash: error: can't load pricing file "
+                f"{args.pricing or os.environ.get(pricing.PRICING_ENV)}: "
+                f"{e}",
+                file=sys.stderr,
+            )
             return 2
 
         g = guard_mod.Guard(
@@ -556,9 +695,12 @@ def _run_with_fleet(g, cmd: list[str], args) -> int:
         conn = fleet_mod.connect()
         try:
             res = fleet_mod.claim(
-                conn, paths, owner=args.fleet_owner,
+                conn,
+                paths,
+                owner=args.fleet_owner,
                 note=f"shortleash run: {guard_mod.agent_name(cmd[0])}",
-                ttl=args.fleet_ttl)
+                ttl=args.fleet_ttl,
+            )
         finally:
             conn.close()
     except ValueError as e:
@@ -573,8 +715,7 @@ def _run_with_fleet(g, cmd: list[str], args) -> int:
     except fleet_mod.db_errors() as e:
         # A claim is advisory (a conflict only warns): a database that
         # cannot be opened is a warning too, never a reason not to run.
-        note = (f"fleet database unusable ({_fleet_db()}): {e}; running "
-                f"WITHOUT a claim")
+        note = f"fleet database unusable ({_fleet_db()}): {e}; running WITHOUT a claim"
         sys.stderr.write(f"[shortleash] fleet WARNING: {note}\n")
         g.warnings.append(note)
         return g.run(cmd)
@@ -592,17 +733,20 @@ def _run_with_fleet(g, cmd: list[str], args) -> int:
     if res["ok"]:
         if not args.quiet:
             sys.stderr.write(
-                f"[shortleash] fleet claim {claim_id}: "
-                f"{', '.join(res['paths'])}\n")
+                f"[shortleash] fleet claim {claim_id}: {', '.join(res['paths'])}\n"
+            )
     else:
-        sys.stderr.write("[shortleash] fleet WARNING: paths already "
-                         "claimed — proceeding anyway:\n")
+        sys.stderr.write(
+            "[shortleash] fleet WARNING: paths already claimed — proceeding anyway:\n"
+        )
         for c in res["conflicts"]:
             h = c["holder"]
             sys.stderr.write(
                 f"  {c['path']} held by {h['owner'] or '?'} "
                 f"({h['ttl_left']}s left)"
-                + (f": {h['note']}" if h["note"] else "") + "\n")
+                + (f": {h['note']}" if h["note"] else "")
+                + "\n"
+            )
 
     atexit.register(_release)
     try:

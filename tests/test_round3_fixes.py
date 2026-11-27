@@ -28,8 +28,6 @@ L-9 The prompt was stored verbatim in the receipt (`-p "my password is
 Simplify: fleet list, load_pricing removed, no dict-compat shim.
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import io
 import json
 import os
@@ -43,17 +41,21 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 from shortleash import cli as cli_mod
-from shortleash import events
+from shortleash import events, launch, pricing, proctree
 from shortleash import fleet as fleet_mod
 from shortleash import history as history_mod
-from shortleash import launch
-from shortleash import pricing
-from shortleash import proctree
 from shortleash import receipt as receipt_mod
-from shortleash.guard import (AGENT_ERROR_EXIT_CODE, BREACH_EXIT_CODE,
-                              INTERRUPTED_EXIT_CODE, TERMINATED_EXIT_CODE,
-                              Guard, agent_name)
+from shortleash.guard import (
+    AGENT_ERROR_EXIT_CODE,
+    BREACH_EXIT_CODE,
+    INTERRUPTED_EXIT_CODE,
+    TERMINATED_EXIT_CODE,
+    Guard,
+    agent_name,
+)
 
 PY = sys.executable
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,15 +63,19 @@ SIM = os.path.join(REPO, "sim", "runaway.py")
 AGENT = agent_name(PY)
 POSIX = not proctree.is_windows()
 
-INIT_LINE = ("sys.stdout.write(json.dumps({'type': 'system', 'subtype': 'init', "
-             "'model': 'claude-sonnet-4-5', 'session_id': 'x'}) + chr(10)); "
-             "sys.stdout.flush(); ")
+INIT_LINE = (
+    "sys.stdout.write(json.dumps({'type': 'system', 'subtype': 'init', "
+    "'model': 'claude-sonnet-4-5', 'session_id': 'x'}) + chr(10)); "
+    "sys.stdout.flush(); "
+)
 
 # Child: write own pid to argv[1], emit an init line, then sleep 60s.
 SLEEPING_CHILD = (
     "import os, sys, time, json; "
     "open(sys.argv[1], 'w', encoding='utf-8').write(str(os.getpid())); "
-    + INIT_LINE + "time.sleep(60)")
+    + INIT_LINE
+    + "time.sleep(60)"
+)
 
 # Child: init line, half a second of silence, then one huge usage line
 # (so a closed stdout is noticed on the echo of the line that breaches).
@@ -77,7 +83,8 @@ LATE_RUNAWAY_CHILD = (
     "import sys, time, json; " + INIT_LINE + "time.sleep(0.5); "
     "sys.stdout.write(json.dumps({'type': 'assistant', 'message': {'id': 'm1', "
     "'content': [], 'usage': {'input_tokens': 5000000, 'output_tokens': 1}}}) "
-    "+ chr(10)); sys.stdout.flush(); time.sleep(30)")
+    "+ chr(10)); sys.stdout.flush(); time.sleep(30)"
+)
 
 
 def _tmp() -> str:
@@ -86,8 +93,12 @@ def _tmp() -> str:
 
 def _pid_alive(pid: int) -> bool:
     if os.name == "nt":  # os.kill(pid, 0) is not a probe on Windows
-        p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                           capture_output=True, text=True, timeout=30)
+        p = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return str(pid) in p.stdout
     try:
         os.kill(pid, 0)
@@ -125,10 +136,14 @@ def _leash(*args: str, stdout=subprocess.DEVNULL, stderr=None):
     """The leash as a real subprocess, in its own session so a signal
     aimed at it never reaches this test process; it starts with the default
     signals, whatever the test runner was started with."""
-    return subprocess.Popen([PY, "-m", "shortleash", "run", *args],
-                            cwd=REPO, stdout=stdout, stderr=stderr,
-                            start_new_session=True,
-                            preexec_fn=_isolate.DEFAULT_SIGNALS)
+    return subprocess.Popen(
+        [PY, "-m", "shortleash", "run", *args],
+        cwd=REPO,
+        stdout=stdout,
+        stderr=stderr,
+        start_new_session=True,
+        preexec_fn=_isolate.DEFAULT_SIGNALS,
+    )
 
 
 def _run_guard(guard: Guard, argv: list[str]) -> tuple[int, dict, str]:
@@ -146,6 +161,7 @@ def _run_guard(guard: Guard, argv: list[str]) -> tuple[int, dict, str]:
 # ---------------------------------------------------------------------
 # L-1
 
+
 @unittest.skipUnless(POSIX, "os.kill with SIGINT/SIGTERM: POSIX only")
 class TestSignalsToTheLeash(unittest.TestCase):
     def _signal_leash(self, sig) -> tuple[int, dict, str, int]:
@@ -154,10 +170,22 @@ class TestSignalsToTheLeash(unittest.TestCase):
         rp = os.path.join(tmp, "r.json")
         errpath = os.path.join(tmp, "err.txt")
         with open(errpath, "w", encoding="utf-8") as errf:
-            p = _leash("--budget", "5", "--grace-period", "1",
-                       "--history-path", os.path.join(tmp, "h.jsonl"),
-                       "--receipt", rp, "--", PY, "-c", SLEEPING_CHILD,
-                       pidfile, stderr=errf)
+            p = _leash(
+                "--budget",
+                "5",
+                "--grace-period",
+                "1",
+                "--history-path",
+                os.path.join(tmp, "h.jsonl"),
+                "--receipt",
+                rp,
+                "--",
+                PY,
+                "-c",
+                SLEEPING_CHILD,
+                pidfile,
+                stderr=errf,
+            )
             cpid = _read_pid(pidfile)
             time.sleep(0.3)  # let the leash reach its wait loop
             os.kill(p.pid, sig)
@@ -167,8 +195,10 @@ class TestSignalsToTheLeash(unittest.TestCase):
                 os.killpg(p.pid, signal.SIGKILL)
                 self.fail("leash did not return after the signal")
         try:
-            self.assertTrue(_wait_dead(cpid, 10),
-                            "the agent kept running after the leash was signalled")
+            self.assertTrue(
+                _wait_dead(cpid, 10),
+                "the agent kept running after the leash was signalled",
+            )
         finally:
             if _pid_alive(cpid):
                 os.kill(cpid, signal.SIGKILL)
@@ -200,7 +230,8 @@ class TestSignalsToTheLeash(unittest.TestCase):
         # the leash return -9 (247 to a shell); shells say 137.
         g = Guard(quiet=True)
         code, rec, _ = _run_guard(
-            g, [PY, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
+            g, [PY, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
+        )
         self.assertEqual(code, 137)
         self.assertEqual(rec["exit_code"], 137)
         self.assertFalse(rec["breached"])
@@ -253,6 +284,7 @@ class TestKeyboardInterruptInProcess(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-2
 
+
 class _BrokenStdout:
     """A stdout whose consumer went away (`| head -1`). Deliberately not an
     io.TextIOBase: its __del__ would flush (and raise) at teardown."""
@@ -271,27 +303,50 @@ class TestClosedStdout(unittest.TestCase):
         g.receipt_path = os.path.join(tmp, "r.json")
         g.history_path = os.path.join(tmp, "h.jsonl")
         with redirect_stdout(_BrokenStdout()), redirect_stderr(io.StringIO()):
-            code = g.run([PY, SIM, "--turns", "400", "--tokens-per-turn",
-                          "15000", "--delay", "0.01"])
+            code = g.run(
+                [
+                    PY,
+                    SIM,
+                    "--turns",
+                    "400",
+                    "--tokens-per-turn",
+                    "15000",
+                    "--delay",
+                    "0.01",
+                ]
+            )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertFalse(g.echo)
         with open(g.receipt_path, encoding="utf-8") as f:
             rec = json.load(f)
         self.assertIn("budget exceeded", rec["breach_reason"])
-        self.assertTrue(any("stdout closed" in w for w in rec["warnings"]),
-                        rec["warnings"])
+        self.assertTrue(
+            any("stdout closed" in w for w in rec["warnings"]), rec["warnings"]
+        )
 
     def test_pipe_closed_by_consumer_end_to_end(self):
         tmp = _tmp()
         rp = os.path.join(tmp, "r.json")
         errpath = os.path.join(tmp, "err.txt")
         with open(errpath, "w", encoding="utf-8") as errf:
-            p = _leash("--budget", "1", "--grace-period", "0.5",
-                       "--history-path", os.path.join(tmp, "h.jsonl"),
-                       "--receipt", rp, "--", PY, "-c", LATE_RUNAWAY_CHILD,
-                       stdout=subprocess.PIPE, stderr=errf)
-            first = p.stdout.readline()          # like `head -1`...
-            p.stdout.close()                     # ...then the reader exits
+            p = _leash(
+                "--budget",
+                "1",
+                "--grace-period",
+                "0.5",
+                "--history-path",
+                os.path.join(tmp, "h.jsonl"),
+                "--receipt",
+                rp,
+                "--",
+                PY,
+                "-c",
+                LATE_RUNAWAY_CHILD,
+                stdout=subprocess.PIPE,
+                stderr=errf,
+            )
+            first = p.stdout.readline()  # like `head -1`...
+            p.stdout.close()  # ...then the reader exits
             try:
                 rc = p.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -305,8 +360,9 @@ class TestClosedStdout(unittest.TestCase):
         with open(rp, encoding="utf-8") as f:
             rec = json.load(f)
         self.assertIn("budget exceeded", rec["breach_reason"])
-        self.assertTrue(any("stdout closed" in w for w in rec["warnings"]),
-                        rec["warnings"])
+        self.assertTrue(
+            any("stdout closed" in w for w in rec["warnings"]), rec["warnings"]
+        )
         # the leash's stderr is in the console encoding (cp1252 on Windows)
         with open(errpath, encoding="utf-8", errors="replace") as f:
             err = f.read()
@@ -317,12 +373,25 @@ class TestClosedStdout(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-3
 
+
 def _seed_history(path: str, agent: str, costs, tokens: int = 2000) -> None:
     for c in costs:
-        history_mod.record({"agent": agent, "profile": "", "cost_usd": c,
-                            "tokens": {"input": tokens, "output": 0,
-                                       "cache_write": 0, "cache_read": 0},
-                            "breached": False, "ended_at": ""}, path)
+        history_mod.record(
+            {
+                "agent": agent,
+                "profile": "",
+                "cost_usd": c,
+                "tokens": {
+                    "input": tokens,
+                    "output": 0,
+                    "cache_write": 0,
+                    "cache_read": 0,
+                },
+                "breached": False,
+                "ended_at": "",
+            },
+            path,
+        )
 
 
 class TestAnomalyOptIn(unittest.TestCase):
@@ -339,10 +408,13 @@ class TestAnomalyOptIn(unittest.TestCase):
     def test_parser_forms(self):
         parser = cli_mod._build_parser()
         self.assertIsNone(parser.parse_args(["run", "--", "x"]).anomaly)
-        self.assertEqual(parser.parse_args(["run", "--anomaly", "--", "x"]).anomaly,
-                         cli_mod.DEFAULT_ANOMALY)
-        self.assertEqual(parser.parse_args(["run", "--anomaly", "5", "--", "x"]).anomaly,
-                         5.0)
+        self.assertEqual(
+            parser.parse_args(["run", "--anomaly", "--", "x"]).anomaly,
+            cli_mod.DEFAULT_ANOMALY,
+        )
+        self.assertEqual(
+            parser.parse_args(["run", "--anomaly", "5", "--", "x"]).anomaly, 5.0
+        )
         self.assertIsNone(Guard().anomaly, "Guard must default to anomaly off")
 
     def test_off_by_default_static_cap_decides(self):
@@ -352,9 +424,22 @@ class TestAnomalyOptIn(unittest.TestCase):
         hist = os.path.join(tmp, "h.jsonl")
         _seed_history(hist, AGENT, [0.010, 0.012, 0.009, 0.011, 0.013])
         code, rec, err = self._cli(
-            "--max-spawns", "2", "--history-path", hist, "--grace-period", "0.5",
-            "--", PY, SIM, "--turns", "20", "--tokens-per-turn", "15000",
-            "--delay", "0.02")
+            "--max-spawns",
+            "2",
+            "--history-path",
+            hist,
+            "--grace-period",
+            "0.5",
+            "--",
+            PY,
+            SIM,
+            "--turns",
+            "20",
+            "--tokens-per-turn",
+            "15000",
+            "--delay",
+            "0.02",
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("spawn cap exceeded", rec["breach_reason"])
         self.assertIsNone(rec["baseline"])
@@ -365,8 +450,20 @@ class TestAnomalyOptIn(unittest.TestCase):
         hist = os.path.join(tmp, "h.jsonl")
         _seed_history(hist, AGENT, [0.010, 0.012, 0.009, 0.011, 0.013])
         code, rec, _ = self._cli(
-            "--history-path", hist, "--", PY, SIM, "--turns", "6",
-            "--tokens-per-turn", "15000", "--spawns", "0", "--delay", "0.01")
+            "--history-path",
+            hist,
+            "--",
+            PY,
+            SIM,
+            "--turns",
+            "6",
+            "--tokens-per-turn",
+            "15000",
+            "--spawns",
+            "0",
+            "--delay",
+            "0.01",
+        )
         self.assertEqual(code, 0)
         self.assertFalse(rec["breached"])
         # ...and it now enters the baseline for later --anomaly runs
@@ -378,9 +475,23 @@ class TestAnomalyOptIn(unittest.TestCase):
         hist = os.path.join(tmp, "h.jsonl")
         _seed_history(hist, AGENT, [0.010, 0.012, 0.009, 0.011, 0.013])
         code, rec, err = self._cli(
-            "--anomaly", "--history-path", hist, "--grace-period", "0.5",
-            "--", PY, SIM, "--turns", "20", "--tokens-per-turn", "15000",
-            "--spawns", "0", "--delay", "0.02")
+            "--anomaly",
+            "--history-path",
+            hist,
+            "--grace-period",
+            "0.5",
+            "--",
+            PY,
+            SIM,
+            "--turns",
+            "20",
+            "--tokens-per-turn",
+            "15000",
+            "--spawns",
+            "0",
+            "--delay",
+            "0.02",
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("anomaly", rec["breach_reason"])
         self.assertIn("--anomaly", rec["hint"])
@@ -390,14 +501,21 @@ class TestAnomalyOptIn(unittest.TestCase):
 
     def test_no_anomaly_flag_still_accepted(self):
         tmp = _tmp()
-        code, rec, _ = self._cli("--no-anomaly", "--history-path",
-                                 os.path.join(tmp, "h"), "--", PY, SIM,
-                                 "--well-behaved")
+        code, rec, _ = self._cli(
+            "--no-anomaly",
+            "--history-path",
+            os.path.join(tmp, "h"),
+            "--",
+            PY,
+            SIM,
+            "--well-behaved",
+        )
         self.assertEqual(code, 0)
 
 
 # ---------------------------------------------------------------------
 # L-4
+
 
 class TestCorruptHistory(unittest.TestCase):
     def test_corrupt_lines_skipped_with_warning(self):
@@ -406,7 +524,9 @@ class TestCorruptHistory(unittest.TestCase):
         _seed_history(hist, "claude", [0.1, 0.2, 0.3, 0.4, 0.5])
         with open(hist, "a", encoding="utf-8") as f:
             f.write(json.dumps({"agent": "claude", "cost_usd": "abc"}) + "\n")
-            f.write(json.dumps({"agent": "claude", "cost_usd": 1, "tokens": [1]}) + "\n")
+            f.write(
+                json.dumps({"agent": "claude", "cost_usd": 1, "tokens": [1]}) + "\n"
+            )
             f.write("42\n")
             f.write("{not json\n")
         warnings: list[str] = []
@@ -435,10 +555,17 @@ class TestCorruptHistory(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-5
 
+
 def _assistant(mid, usage, blocks=()):
-    return json.dumps({"type": "assistant",
-                       "message": {"id": mid, "content": list(blocks),
-                                   "usage": usage}}) + "\n"
+    return (
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {"id": mid, "content": list(blocks), "usage": usage},
+            }
+        )
+        + "\n"
+    )
 
 
 def _feed(guard: Guard, text: str) -> None:
@@ -452,60 +579,107 @@ class TestUsageDedupe(unittest.TestCase):
         # Verified against the Claude Code docs: one assistant event per
         # content block, same message id, same usage on each.
         g = Guard(quiet=True)
-        u = {"input_tokens": 1000, "output_tokens": 50,
-             "cache_read_input_tokens": 300, "cache_creation_input_tokens": 20}
-        _feed(g, _assistant("msg_1", u, [{"type": "text", "text": "hi"}])
-              + _assistant("msg_1", u, [{"type": "tool_use", "id": "t1",
-                                         "name": "Agent", "input": {}}]))
-        self.assertEqual(g.usage, {"input": 1000, "output": 50,
-                                   "cache_write": 20, "cache_read": 300})
+        u = {
+            "input_tokens": 1000,
+            "output_tokens": 50,
+            "cache_read_input_tokens": 300,
+            "cache_creation_input_tokens": 20,
+        }
+        _feed(
+            g,
+            _assistant("msg_1", u, [{"type": "text", "text": "hi"}])
+            + _assistant(
+                "msg_1",
+                u,
+                [{"type": "tool_use", "id": "t1", "name": "Agent", "input": {}}],
+            ),
+        )
+        self.assertEqual(
+            g.usage, {"input": 1000, "output": 50, "cache_write": 20, "cache_read": 300}
+        )
         self.assertEqual(g.usage_events, 2)
 
     def test_growing_output_is_topped_up(self):
         g = Guard(quiet=True)
-        _feed(g, _assistant("m", {"input_tokens": 100, "output_tokens": 10})
-              + _assistant("m", {"input_tokens": 100, "output_tokens": 40})
-              + _assistant("m", {"input_tokens": 100, "output_tokens": 40}))
+        _feed(
+            g,
+            _assistant("m", {"input_tokens": 100, "output_tokens": 10})
+            + _assistant("m", {"input_tokens": 100, "output_tokens": 40})
+            + _assistant("m", {"input_tokens": 100, "output_tokens": 40}),
+        )
         self.assertEqual(g.usage["input"], 100)
         self.assertEqual(g.usage["output"], 40)
 
     def test_distinct_messages_add_up(self):
         g = Guard(quiet=True)
-        _feed(g, _assistant("m1", {"input_tokens": 100, "output_tokens": 1})
-              + _assistant("m2", {"input_tokens": 100, "output_tokens": 1}))
+        _feed(
+            g,
+            _assistant("m1", {"input_tokens": 100, "output_tokens": 1})
+            + _assistant("m2", {"input_tokens": 100, "output_tokens": 1}),
+        )
         self.assertEqual(g.usage["input"], 200)
 
     def test_events_without_message_id_are_each_counted(self):
         # older/other emitters (and sim/runaway.py) carry no message id
         g = Guard(quiet=True)
-        line = json.dumps({"type": "assistant", "message": {
-            "content": [], "usage": {"input_tokens": 100}}}) + "\n"
+        line = (
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {"content": [], "usage": {"input_tokens": 100}},
+                }
+            )
+            + "\n"
+        )
         _feed(g, line + line)
         self.assertEqual(g.usage["input"], 200)
 
     def test_agent_and_task_tool_names_both_count(self):
         for name in ("Agent", "Task"):
-            obs = events.parse_line(_assistant(
-                "m", {}, [{"type": "tool_use", "id": "t1", "name": name,
-                           "input": {}}]))
+            obs = events.parse_line(
+                _assistant(
+                    "m",
+                    {},
+                    [{"type": "tool_use", "id": "t1", "name": name, "input": {}}],
+                )
+            )
             self.assertEqual(obs["spawns"], 1, name)
             self.assertEqual(obs["spawn_ids"], ["t1"], name)
-        obs = events.parse_line(_assistant(
-            "m", {}, [{"type": "tool_use", "id": "b", "name": "Bash",
-                       "input": {}}]))
+        obs = events.parse_line(
+            _assistant(
+                "m", {}, [{"type": "tool_use", "id": "b", "name": "Bash", "input": {}}]
+            )
+        )
         self.assertEqual(obs["spawns"], 0)
 
     def test_spawn_block_counted_once_by_id(self):
         g = Guard(quiet=True)
         blk = {"type": "tool_use", "id": "toolu_1", "name": "Agent", "input": {}}
-        _feed(g, _assistant("m", {}, [blk]) + _assistant("m", {}, [blk])
-              + _assistant("m2", {}, [dict(blk, id="toolu_2")]))
+        _feed(
+            g,
+            _assistant("m", {}, [blk])
+            + _assistant("m", {}, [blk])
+            + _assistant("m2", {}, [dict(blk, id="toolu_2")]),
+        )
         self.assertEqual(g.spawns, 2)
 
     def test_sim_spawn_count_unchanged(self):
         g = Guard(quiet=True)
-        code, rec, _ = _run_guard(g, [PY, SIM, "--turns", "5", "--spawns", "4",
-                                      "--tokens-per-turn", "100", "--delay", "0"])
+        code, rec, _ = _run_guard(
+            g,
+            [
+                PY,
+                SIM,
+                "--turns",
+                "5",
+                "--spawns",
+                "4",
+                "--tokens-per-turn",
+                "100",
+                "--delay",
+                "0",
+            ],
+        )
         self.assertEqual(code, 0)
         self.assertEqual(rec["subagent_spawns"], 4)
 
@@ -516,10 +690,11 @@ class TestUsageDedupe(unittest.TestCase):
 NPM_SHIM = (
     "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n"
     ":start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n"
-    "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n"
-    ") ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n"
-    "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  "
-    "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n")
+    'IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n'
+    ') ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n'
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  '
+    '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n'
+)
 
 
 class TestWindowsShimLaunch(unittest.TestCase):
@@ -528,8 +703,9 @@ class TestWindowsShimLaunch(unittest.TestCase):
         shim = os.path.join(d, "claude.cmd")
         with open(shim, "w", encoding="utf-8", newline="") as f:
             f.write(NPM_SHIM)
-        script = os.path.join(d, "node_modules", "@anthropic-ai", "claude-code",
-                              "cli.js")
+        script = os.path.join(
+            d, "node_modules", "@anthropic-ai", "claude-code", "cli.js"
+        )
         os.makedirs(os.path.dirname(script))
         with open(script, "w", encoding="utf-8") as f:
             f.write("// cli\n")
@@ -542,29 +718,34 @@ class TestWindowsShimLaunch(unittest.TestCase):
     def test_npm_shim_resolves_to_node_script(self):
         shim, script, node = self._shim_dir()
         prompt = 'say "hi" to %USERNAME% ^ & echo pwned'
-        cmd = launch.resolve_command([shim, "-p", prompt, "--verbose"],
-                                     windows=True, which=lambda n: None)
+        cmd = launch.resolve_command(
+            [shim, "-p", prompt, "--verbose"], windows=True, which=lambda n: None
+        )
         self.assertEqual(cmd, [node, script, "-p", prompt, "--verbose"])
 
     def test_npm_shim_without_local_node_uses_node_on_path(self):
         shim, script, _ = self._shim_dir(with_local_node=False)
         fake_node = os.path.join("C:\\", "Program Files", "nodejs", "node.exe")
         cmd = launch.resolve_command(
-            [shim, "-p", "x"], windows=True,
-            which=lambda n: fake_node if n == "node" else None)
+            [shim, "-p", "x"],
+            windows=True,
+            which=lambda n: fake_node if n == "node" else None,
+        )
         self.assertEqual(cmd[:2], [fake_node, script])
 
     def test_shim_whose_script_is_missing_falls_back(self):
         shim, script, _ = self._shim_dir()
         os.remove(script)
         # not resolvable: plain args still run the shim through cmd.exe...
-        cmd = launch.resolve_command([shim, "-p", "plain"], windows=True,
-                                     which=lambda n: None)
+        cmd = launch.resolve_command(
+            [shim, "-p", "plain"], windows=True, which=lambda n: None
+        )
         self.assertEqual(cmd, [shim, "-p", "plain"])
         # ...but unsafe ones are refused
         with self.assertRaises(launch.LaunchError):
-            launch.resolve_command([shim, "-p", "100% sure"], windows=True,
-                                   which=lambda n: None)
+            launch.resolve_command(
+                [shim, "-p", "100% sure"], windows=True, which=lambda n: None
+            )
 
     def test_other_cmd_refuses_each_unsafe_character(self):
         d = _tmp()
@@ -573,14 +754,17 @@ class TestWindowsShimLaunch(unittest.TestCase):
             f.write("@echo off\r\necho %*\r\n")
         for ch in '"%!^&|<>\n':
             with self.assertRaises(launch.LaunchError, msg=repr(ch)) as cm:
-                launch.resolve_command([bat, "--opt", f"a{ch}b"], windows=True,
-                                       which=lambda n: None)
+                launch.resolve_command(
+                    [bat, "--opt", f"a{ch}b"], windows=True, which=lambda n: None
+                )
             self.assertIn("argument 2", str(cm.exception))
             self.assertIn("cmd.exe", str(cm.exception))
         self.assertEqual(
-            launch.resolve_command([bat, "--opt", "plain text, fine"],
-                                   windows=True, which=lambda n: None),
-            [bat, "--opt", "plain text, fine"])
+            launch.resolve_command(
+                [bat, "--opt", "plain text, fine"], windows=True, which=lambda n: None
+            ),
+            [bat, "--opt", "plain text, fine"],
+        )
 
     def test_posix_never_rewrites_or_refuses(self):
         d = _tmp()
@@ -588,13 +772,16 @@ class TestWindowsShimLaunch(unittest.TestCase):
         with open(bat, "w", encoding="utf-8") as f:
             f.write("echo %*\n")
         self.assertEqual(
-            launch.resolve_command([bat, "100% & more"], windows=False,
-                                   which=lambda n: None),
-            [bat, "100% & more"])
+            launch.resolve_command(
+                [bat, "100% & more"], windows=False, which=lambda n: None
+            ),
+            [bat, "100% & more"],
+        )
 
     def test_which_resolves_argv0(self):
-        cmd = launch.resolve_command(["claude", "-p", "x"], windows=False,
-                                     which=lambda n: "/usr/bin/claude")
+        cmd = launch.resolve_command(
+            ["claude", "-p", "x"], windows=False, which=lambda n: "/usr/bin/claude"
+        )
         self.assertEqual(cmd[0], "/usr/bin/claude")
 
     def test_refusal_is_a_clean_exit_2_without_receipt(self):
@@ -602,8 +789,9 @@ class TestWindowsShimLaunch(unittest.TestCase):
         tmp = _tmp()
         g.receipt_path = os.path.join(tmp, "r.json")
         err = io.StringIO()
-        with mock.patch.object(launch, "resolve_command",
-                               side_effect=launch.LaunchError("refusing: test")):
+        with mock.patch.object(
+            launch, "resolve_command", side_effect=launch.LaunchError("refusing: test")
+        ):
             with redirect_stderr(err):
                 code = g.run(["claude.cmd", "-p", "%x%"])
         self.assertEqual(code, 2)
@@ -623,12 +811,23 @@ class TestWindowsShimLaunch(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-7
 
+
 class TestBanner(unittest.TestCase):
     def _banner(self, *args) -> str:
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            cli_mod.main(["run", *args, "--history-path",
-                          os.path.join(_tmp(), "h"), "--", PY, "-c", "pass"])
+            cli_mod.main(
+                [
+                    "run",
+                    *args,
+                    "--history-path",
+                    os.path.join(_tmp(), "h"),
+                    "--",
+                    PY,
+                    "-c",
+                    "pass",
+                ]
+            )
         return err.getvalue()
 
     def test_only_set_caps_are_printed(self):
@@ -645,12 +844,14 @@ class TestBanner(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-8
 
+
 class TestAgentErrorResult(unittest.TestCase):
     ERROR_CHILD = (
         "import sys, json; "
         "sys.stdout.write(json.dumps({'type': 'result', 'subtype': 'success', "
         "'is_error': True, 'result': 'Not logged in', 'total_cost_usd': 0.0, "
-        "'num_turns': 1}) + chr(10))")
+        "'num_turns': 1}) + chr(10))"
+    )
 
     def test_is_error_result_fails_the_run(self):
         g = Guard(quiet=True)
@@ -667,7 +868,8 @@ class TestAgentErrorResult(unittest.TestCase):
     def test_child_nonzero_exit_wins_over_agent_error_code(self):
         g = Guard(quiet=True)
         code, rec, _ = _run_guard(
-            g, [PY, "-c", self.ERROR_CHILD + "; raise SystemExit(7)"])
+            g, [PY, "-c", self.ERROR_CHILD + "; raise SystemExit(7)"]
+        )
         self.assertEqual(code, 7)
         self.assertTrue(rec["agent_error"])
 
@@ -675,8 +877,9 @@ class TestAgentErrorResult(unittest.TestCase):
         with open(os.path.join(REPO, "README.md"), encoding="utf-8") as f:
             readme = f.read()
         self.assertNotIn("<repo>", readme)
-        self.assertIn("pip install git+https://github.com/calasdan-sketch/shortleash",
-                      readme)
+        self.assertIn(
+            "pip install git+https://github.com/calasdan-sketch/shortleash", readme
+        )
         self.assertNotIn("alias shortleash", readme)
         # README's claim about the ratchet must match the code
         self.assertNotIn("establishes its own baseline over time", readme)
@@ -685,6 +888,7 @@ class TestAgentErrorResult(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-9
 
+
 class TestRedactPrompt(unittest.TestCase):
     def test_prompt_verbatim_by_default(self):
         argv = ["claude", "-p", "my password is hunter2"]
@@ -692,29 +896,59 @@ class TestRedactPrompt(unittest.TestCase):
 
     def test_redact_prompt_forms(self):
         r = receipt_mod.redact_argv
-        self.assertEqual(r(["claude", "-p", "my password is hunter2",
-                            "--output-format", "stream-json"], redact_prompt=True),
-                         ["claude", "-p", "<redacted>", "--output-format",
-                          "stream-json"])
-        self.assertEqual(r(["claude", "--print", "secret stuff"], redact_prompt=True),
-                         ["claude", "--print", "<redacted>"])
-        self.assertEqual(r(["tool", "--prompt=secret stuff"], redact_prompt=True),
-                         ["tool", "--prompt=<redacted>"])
+        self.assertEqual(
+            r(
+                [
+                    "claude",
+                    "-p",
+                    "my password is hunter2",
+                    "--output-format",
+                    "stream-json",
+                ],
+                redact_prompt=True,
+            ),
+            ["claude", "-p", "<redacted>", "--output-format", "stream-json"],
+        )
+        self.assertEqual(
+            r(["claude", "--print", "secret stuff"], redact_prompt=True),
+            ["claude", "--print", "<redacted>"],
+        )
+        self.assertEqual(
+            r(["tool", "--prompt=secret stuff"], redact_prompt=True),
+            ["tool", "--prompt=<redacted>"],
+        )
         # -p followed by another flag: nothing to redact there
-        self.assertEqual(r(["claude", "-p", "--verbose"], redact_prompt=True),
-                         ["claude", "-p", "--verbose"])
+        self.assertEqual(
+            r(["claude", "-p", "--verbose"], redact_prompt=True),
+            ["claude", "-p", "--verbose"],
+        )
         # secrets still redacted alongside
-        self.assertEqual(r(["claude", "--api-key", "sk-1", "-p", "x"],
-                           redact_prompt=True),
-                         ["claude", "--api-key", "***", "-p", "<redacted>"])
+        self.assertEqual(
+            r(["claude", "--api-key", "sk-1", "-p", "x"], redact_prompt=True),
+            ["claude", "--api-key", "***", "-p", "<redacted>"],
+        )
 
     def test_receipt_end_to_end(self):
         tmp = _tmp()
         rp = os.path.join(tmp, "r.json")
         with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
-            cli_mod.main(["run", "--redact-prompt", "--quiet", "--receipt", rp,
-                          "--history-path", os.path.join(tmp, "h"), "--",
-                          PY, "-p", "my password is hunter2", "-c", "pass"])
+            cli_mod.main(
+                [
+                    "run",
+                    "--redact-prompt",
+                    "--quiet",
+                    "--receipt",
+                    rp,
+                    "--history-path",
+                    os.path.join(tmp, "h"),
+                    "--",
+                    PY,
+                    "-p",
+                    "my password is hunter2",
+                    "-c",
+                    "pass",
+                ]
+            )
         with open(rp, encoding="utf-8") as f:
             blob = f.read()
         self.assertNotIn("hunter2", blob)
@@ -731,18 +965,22 @@ class TestRedactPrompt(unittest.TestCase):
             g.run([PY, SIM, "--well-behaved"])
         with open(hist, encoding="utf-8") as f:
             entry = json.loads(f.readline())
-        self.assertEqual(set(entry), {"agent", "profile", "cost_usd", "tokens",
-                                      "breached", "ended_at"})
+        self.assertEqual(
+            set(entry),
+            {"agent", "profile", "cost_usd", "tokens", "breached", "ended_at"},
+        )
 
 
 # ---------------------------------------------------------------------
 # Simplifications
 
+
 class TestSimplifications(unittest.TestCase):
     def test_load_pricing_gone_load_table_is_the_api(self):
         self.assertFalse(hasattr(pricing, "load_pricing"))
-        self.assertIsInstance(pricing.load_table(None, environ={}),
-                              pricing.PricingTable)
+        self.assertIsInstance(
+            pricing.load_table(None, environ={}), pricing.PricingTable
+        )
 
     def test_guard_takes_a_pricing_table_not_a_dict(self):
         g = Guard(quiet=True)
@@ -759,8 +997,9 @@ class TestSimplifications(unittest.TestCase):
                 self.assertEqual(cli_mod.main(["fleet", "list"]), 0)
             self.assertIn("no active fleet claims", out.getvalue())
             conn = fleet_mod.connect()
-            res = fleet_mod.claim(conn, [os.getcwd()], owner="dan",
-                                  note="refactor", ttl=600)
+            res = fleet_mod.claim(
+                conn, [os.getcwd()], owner="dan", note="refactor", ttl=600
+            )
             conn.close()
             out = io.StringIO()
             with redirect_stdout(out):

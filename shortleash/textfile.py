@@ -24,8 +24,10 @@ _BOMS = (
     (codecs.BOM_UTF16_BE, "utf-16", "UTF-16"),
 )
 
-_EXPECTED = ("expected UTF-8, or UTF-16/UTF-32 with a byte-order mark - "
-             "re-save the file as UTF-8")
+_EXPECTED = (
+    "expected UTF-8, or UTF-16/UTF-32 with a byte-order mark - "
+    "re-save the file as UTF-8"
+)
 
 
 def decode_text(data: bytes) -> str:
@@ -44,10 +46,12 @@ def decode_text(data: bytes) -> str:
     try:
         text = data.decode(codec)
     except UnicodeDecodeError as e:
-        raise ValueError(f"is not valid {label} text ({e.reason} at byte "
-                         f"{e.start}); {_EXPECTED}") from None
+        raise ValueError(
+            f"is not valid {label} text ({e.reason} at byte {e.start}); {_EXPECTED}"
+        ) from None
     if "\x00" in text:
         # UTF-16 without a mark: every other byte is NUL, which is valid UTF-8
-        raise ValueError("contains NUL characters (UTF-16 without a "
-                         f"byte-order mark?); {_EXPECTED}")
+        raise ValueError(
+            f"contains NUL characters (UTF-16 without a byte-order mark?); {_EXPECTED}"
+        )
     return text

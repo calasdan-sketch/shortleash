@@ -16,8 +16,6 @@ L-4 pyproject had no license / classifiers / URLs.
 L-5 `shortleash cache guide | head -1`: BrokenPipeError traceback.
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import io
 import json
 import os
@@ -30,12 +28,19 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 from shortleash import cli as cli_mod
 from shortleash import history as history_mod
 from shortleash import proctree
 from shortleash import receipt as receipt_mod
-from shortleash.guard import (INTERRUPTED_EXIT_CODE, TERMINATED_EXIT_CODE,
-                              Guard, agent_name, child_exit_code)
+from shortleash.guard import (
+    INTERRUPTED_EXIT_CODE,
+    TERMINATED_EXIT_CODE,
+    Guard,
+    agent_name,
+    child_exit_code,
+)
 
 try:
     import tomllib  # Python 3.11+
@@ -47,30 +52,42 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENT = agent_name(PY)
 POSIX = not proctree.is_windows()
 
-INIT_LINE = ("sys.stdout.write(json.dumps({'type': 'system', 'subtype': 'init', "
-             "'model': 'claude-sonnet-4-5', 'session_id': 'x'}) + chr(10)); "
-             "sys.stdout.flush(); ")
-USAGE_LINE = ("sys.stdout.write(json.dumps({'type': 'assistant', 'message': "
-              "{'id': 'm1', 'content': [], 'usage': {'input_tokens': 100, "
-              "'output_tokens': 10}}}) + chr(10)); sys.stdout.flush(); ")
-RESULT_LINE = ("sys.stdout.write(json.dumps({'type': 'result', 'subtype': "
-               "'success', 'is_error': False, 'total_cost_usd': 0.01, "
-               "'num_turns': 1}) + chr(10)); sys.stdout.flush(); ")
+INIT_LINE = (
+    "sys.stdout.write(json.dumps({'type': 'system', 'subtype': 'init', "
+    "'model': 'claude-sonnet-4-5', 'session_id': 'x'}) + chr(10)); "
+    "sys.stdout.flush(); "
+)
+USAGE_LINE = (
+    "sys.stdout.write(json.dumps({'type': 'assistant', 'message': "
+    "{'id': 'm1', 'content': [], 'usage': {'input_tokens': 100, "
+    "'output_tokens': 10}}}) + chr(10)); sys.stdout.flush(); "
+)
+RESULT_LINE = (
+    "sys.stdout.write(json.dumps({'type': 'result', 'subtype': "
+    "'success', 'is_error': False, 'total_cost_usd': 0.01, "
+    "'num_turns': 1}) + chr(10)); sys.stdout.flush(); "
+)
 
 # Child: telemetry, then spawn a grandchild (same process group, inherits
 # our stdout pipe) that writes its pid to argv[1] and sleeps; then exit.
 ESCAPER_CHILD = (
-    "import json, subprocess, sys; " + INIT_LINE + USAGE_LINE +
-    "subprocess.Popen([sys.executable, '-c', \"import os, sys, time; "
+    "import json, subprocess, sys; "
+    + INIT_LINE
+    + USAGE_LINE
+    + "subprocess.Popen([sys.executable, '-c', \"import os, sys, time; "
     "open(sys.argv[1], 'w', encoding='utf-8').write(str(os.getpid())); "
-    "time.sleep(60)\", sys.argv[1]]); " + RESULT_LINE)
+    'time.sleep(60)", sys.argv[1]]); ' + RESULT_LINE
+)
 
 # Child: a plain-text line and a JSON array between valid telemetry.
 CHATTY_CHILD = (
-    "import json, sys; " + INIT_LINE +
-    "sys.stdout.write('warning: entrypoint chatter' + chr(10)); "
+    "import json, sys; "
+    + INIT_LINE
+    + "sys.stdout.write('warning: entrypoint chatter' + chr(10)); "
     "sys.stdout.write('[1, 2, 3]' + chr(10)); sys.stdout.flush(); "
-    + USAGE_LINE + RESULT_LINE)
+    + USAGE_LINE
+    + RESULT_LINE
+)
 
 QUIET_CHILD = "import json, sys; " + INIT_LINE + USAGE_LINE + RESULT_LINE
 
@@ -81,8 +98,12 @@ def _tmp() -> str:
 
 def _pid_alive(pid: int) -> bool:
     if os.name == "nt":
-        p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                           capture_output=True, text=True, timeout=30)
+        p = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return str(pid) in p.stdout
     try:
         os.kill(pid, 0)
@@ -120,10 +141,14 @@ def _leash(*args: str, stdout=subprocess.DEVNULL, stderr=None):
     """The leash as a real subprocess, in its own session so a signal
     aimed at it never reaches this test process; it starts with the default
     signals, whatever the test runner was started with."""
-    return subprocess.Popen([PY, "-m", "shortleash", "run", *args],
-                            cwd=REPO, stdout=stdout, stderr=stderr,
-                            start_new_session=True,
-                            preexec_fn=_isolate.DEFAULT_SIGNALS)
+    return subprocess.Popen(
+        [PY, "-m", "shortleash", "run", *args],
+        cwd=REPO,
+        stdout=stdout,
+        stderr=stderr,
+        start_new_session=True,
+        preexec_fn=_isolate.DEFAULT_SIGNALS,
+    )
 
 
 def _run_guard(guard: Guard, argv: list[str]) -> tuple[int, dict | None, str]:
@@ -144,6 +169,7 @@ def _run_guard(guard: Guard, argv: list[str]) -> tuple[int, dict | None, str]:
 # ---------------------------------------------------------------------
 # H-1
 
+
 @unittest.skipUnless(POSIX, "os.kill with SIGINT/SIGTERM: POSIX only")
 class TestSignalInStragglerWindow(unittest.TestCase):
     def _signal_in_window(self, sig) -> tuple[int, dict, str]:
@@ -152,10 +178,22 @@ class TestSignalInStragglerWindow(unittest.TestCase):
         rp = os.path.join(tmp, "r.json")
         errpath = os.path.join(tmp, "err.txt")
         with open(errpath, "w", encoding="utf-8") as errf:
-            p = _leash("--budget", "50", "--grace-period", "4",
-                       "--history-path", os.path.join(tmp, "h.jsonl"),
-                       "--receipt", rp, "--", PY, "-c", ESCAPER_CHILD,
-                       pidfile, stderr=errf)
+            p = _leash(
+                "--budget",
+                "50",
+                "--grace-period",
+                "4",
+                "--history-path",
+                os.path.join(tmp, "h.jsonl"),
+                "--receipt",
+                rp,
+                "--",
+                PY,
+                "-c",
+                ESCAPER_CHILD,
+                pidfile,
+                stderr=errf,
+            )
             gpid = _read_pid(pidfile)
             # The child exits right after spawning; the leash notices
             # within one 0.5 s poll and starts waiting for the pipe (up
@@ -168,9 +206,10 @@ class TestSignalInStragglerWindow(unittest.TestCase):
                 os.killpg(p.pid, signal.SIGKILL)
                 self.fail("leash did not return after the signal")
         try:
-            self.assertTrue(_wait_dead(gpid, 10),
-                            "the grandchild kept running after the leash was "
-                            "signalled")
+            self.assertTrue(
+                _wait_dead(gpid, 10),
+                "the grandchild kept running after the leash was signalled",
+            )
         finally:
             if _pid_alive(gpid):
                 os.kill(gpid, signal.SIGKILL)
@@ -182,8 +221,10 @@ class TestSignalInStragglerWindow(unittest.TestCase):
             rec = json.load(f)
         self.assertTrue(rec["breached"])
         self.assertIn("after the command exited", rec["breach_reason"])
-        self.assertTrue(any("left child process(es) running" in w
-                            for w in rec["warnings"]), rec["warnings"])
+        self.assertTrue(
+            any("left child process(es) running" in w for w in rec["warnings"]),
+            rec["warnings"],
+        )
         self.assertIn("STOPPED:", err)
         return rc, rec, err
 
@@ -226,12 +267,12 @@ class TestSignalInStragglerWindow(unittest.TestCase):
         self.assertIn("after the command exited", rec["breach_reason"])
         gpid = _read_pid(pidfile)
         self.assertTrue(_wait_dead(gpid, 10), "grandchild survived")
-        self.assertEqual(signal.getsignal(signal.SIGINT),
-                         before)  # restored afterwards
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)  # restored afterwards
 
 
 # ---------------------------------------------------------------------
 # M-1
+
 
 class TestReceiptPathProblems(unittest.TestCase):
     def test_missing_directory_is_created_before_launch(self):
@@ -253,8 +294,7 @@ class TestReceiptPathProblems(unittest.TestCase):
         g = Guard(quiet=True, receipt_path=os.path.join(blocker, "r.json"))
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            code = g.run([PY, "-c",
-                          f"open({marker!r}, 'w').write('ran')"])
+            code = g.run([PY, "-c", f"open({marker!r}, 'w').write('ran')"])
         self.assertEqual(code, 2)
         self.assertIn("cannot write the receipt", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
@@ -295,18 +335,23 @@ class TestReceiptPathProblems(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-1
 
+
 class TestChildExitCodeMapping(unittest.TestCase):
     def test_posix_signal_death_is_128_plus_n(self):
-        with mock.patch.object(proctree.os, "name", "posix"), \
-                mock.patch.object(proctree.sys, "platform", "linux"):
+        with (
+            mock.patch.object(proctree.os, "name", "posix"),
+            mock.patch.object(proctree.sys, "platform", "linux"),
+        ):
             self.assertEqual(child_exit_code(-9), 137)
             self.assertEqual(child_exit_code(-15), 143)
             self.assertEqual(child_exit_code(0), 0)
             self.assertEqual(child_exit_code(7), 7)
 
     def test_windows_status_is_passed_through_clamped(self):
-        with mock.patch.object(proctree.os, "name", "nt"), \
-                mock.patch.object(proctree.sys, "platform", "win32"):
+        with (
+            mock.patch.object(proctree.os, "name", "nt"),
+            mock.patch.object(proctree.sys, "platform", "win32"),
+        ):
             self.assertTrue(proctree.is_windows())
             # 0xC0000005 (access violation) as Popen hands it over, and
             # as a signed 32-bit view: never "128 - n" nonsense.
@@ -327,7 +372,8 @@ class TestChildExitCodeMapping(unittest.TestCase):
     def test_receipt_raw_returncode_for_signal_death(self):
         g = Guard(quiet=True)
         code, rec, _ = _run_guard(
-            g, [PY, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
+            g, [PY, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
+        )
         self.assertEqual(code, 137)
         self.assertEqual(rec["exit_code"], 137)
         self.assertEqual(rec["child_returncode"], -9)
@@ -335,6 +381,7 @@ class TestChildExitCodeMapping(unittest.TestCase):
 
 # ---------------------------------------------------------------------
 # L-2
+
 
 class TestNonJsonLinesAreIgnored(unittest.TestCase):
     def test_chatter_does_not_trip(self):
@@ -349,8 +396,9 @@ class TestNonJsonLinesAreIgnored(unittest.TestCase):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         self.assertNotIn("(bad JSON, or", text)
-        self.assertIn("ignored", text.split("def _monitor_stdout")[1]
-                      .split("def _handle_obs")[0])
+        self.assertIn(
+            "ignored", text.split("def _monitor_stdout")[1].split("def _handle_obs")[0]
+        )
         with open(os.path.join(REPO, "README.md"), encoding="utf-8") as f:
             readme = f.read()
         self.assertIn("Non-JSON lines", readme)
@@ -359,12 +407,25 @@ class TestNonJsonLinesAreIgnored(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-3
 
+
 def _seed_history(path: str, agent: str, costs, tokens: int = 2000) -> None:
     for c in costs:
-        history_mod.record({"agent": agent, "profile": "", "cost_usd": c,
-                            "tokens": {"input": tokens, "output": 0,
-                                       "cache_write": 0, "cache_read": 0},
-                            "breached": False, "ended_at": ""}, path)
+        history_mod.record(
+            {
+                "agent": agent,
+                "profile": "",
+                "cost_usd": c,
+                "tokens": {
+                    "input": tokens,
+                    "output": 0,
+                    "cache_write": 0,
+                    "cache_read": 0,
+                },
+                "breached": False,
+                "ended_at": "",
+            },
+            path,
+        )
 
 
 class TestAnomalyNotArmed(unittest.TestCase):
@@ -372,17 +433,22 @@ class TestAnomalyNotArmed(unittest.TestCase):
         tmp = _tmp()
         hp = os.path.join(tmp, "h.jsonl")
         _seed_history(hp, AGENT, [0.01, 0.02])
-        g = Guard(budget=50.0, anomaly=3.0, min_history=5, quiet=True,
-                  history_path=hp)
+        g = Guard(budget=50.0, anomaly=3.0, min_history=5, quiet=True, history_path=hp)
         code, rec, err = _run_guard(g, [PY, "-c", QUIET_CHILD])
         self.assertEqual(code, 0)
-        self.assertEqual(rec["anomaly"], {"armed": False, "runs": 2,
-                                          "min_runs": 5, "multiplier": 3.0})
+        self.assertEqual(
+            rec["anomaly"],
+            {"armed": False, "runs": 2, "min_runs": 5, "multiplier": 3.0},
+        )
         self.assertNotIn("anomaly", rec["enforced"])
         self.assertNotIn("anomaly", rec["not_enforced"])
         self.assertIn("budget", rec["enforced"])
-        self.assertTrue(any(w.startswith("anomaly mode not armed (2 of 5")
-                            for w in rec["warnings"]), rec["warnings"])
+        self.assertTrue(
+            any(
+                w.startswith("anomaly mode not armed (2 of 5") for w in rec["warnings"]
+            ),
+            rec["warnings"],
+        )
         human = receipt_mod.format_human(rec)
         self.assertIn("anomaly:   not armed (2 of 5 runs)", human)
         self.assertEqual(history_mod.count_runs(AGENT, path=hp), 3)  # recorded
@@ -408,9 +474,12 @@ class TestAnomalyNotArmed(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-4
 
+
 class TestPackagingMetadata(unittest.TestCase):
-    @unittest.skipIf(tomllib is None, "tomllib is Python 3.11+; "
-                     "pyproject.toml is the same file on every interpreter")
+    @unittest.skipIf(
+        tomllib is None,
+        "tomllib is Python 3.11+; pyproject.toml is the same file on every interpreter",
+    )
     def test_pyproject_license_classifiers_urls(self):
         with open(os.path.join(REPO, "pyproject.toml"), "rb") as f:
             data = tomllib.load(f)
@@ -418,25 +487,28 @@ class TestPackagingMetadata(unittest.TestCase):
         self.assertEqual(proj["license"], "MIT")
         self.assertEqual(proj["license-files"], ["LICENSE"])
         self.assertTrue(os.path.isfile(os.path.join(REPO, "LICENSE")))
-        self.assertIn("Programming Language :: Python :: 3.11",
-                      proj["classifiers"])
+        self.assertIn("Programming Language :: Python :: 3.11", proj["classifiers"])
         self.assertIn("Operating System :: OS Independent", proj["classifiers"])
-        self.assertFalse(any(c.startswith("License ::")
-                             for c in proj["classifiers"]))  # SPDX instead
+        self.assertFalse(
+            any(c.startswith("License ::") for c in proj["classifiers"])
+        )  # SPDX instead
         self.assertIn("Homepage", proj["urls"])
         requires = data["build-system"]["requires"]
-        self.assertTrue(any(r.startswith("setuptools>=77") for r in requires),
-                        requires)
+        self.assertTrue(any(r.startswith("setuptools>=77") for r in requires), requires)
 
 
 # ---------------------------------------------------------------------
 # L-5
 
+
 class TestBrokenPipe(unittest.TestCase):
     def test_cache_guide_piped_to_a_closed_reader(self):
-        p = subprocess.Popen([PY, "-m", "shortleash", "cache", "guide"],
-                             cwd=REPO, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE)
+        p = subprocess.Popen(
+            [PY, "-m", "shortleash", "cache", "guide"],
+            cwd=REPO,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         p.stdout.close()
         err = p.stderr.read()
         p.stderr.close()
@@ -448,6 +520,7 @@ class TestBrokenPipe(unittest.TestCase):
         class Gone(io.StringIO):
             def write(self, s):
                 raise BrokenPipeError(32, "Broken pipe")
+
         with redirect_stdout(Gone()), redirect_stderr(io.StringIO()):
             self.assertEqual(cli_mod.main(["cache", "guide"]), 0)
 

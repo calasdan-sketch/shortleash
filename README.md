@@ -331,7 +331,15 @@ and such a run is not added to the history.
 `command` is the wrapped argv with **secret-looking values redacted**: the
 value after any flag whose name contains `key`, `token`, `secret`,
 `password` or `passwd` (`--api-key sk-…`, `--token=…`, `DB_PASSWORD=…`)
-becomes `***`. **The prompt is not a secret by that rule and is stored
+becomes `***`. So does the value of a secret-named header given as
+`-H` / `--header` (or a bare `Name: value` argument) when the header name
+contains `key`, `token`, `secret`, `password`, `auth`, `cookie`,
+`credential`, `bearer`, `signature` or `session` (`-H "x-api-key: …"` becomes
+`x-api-key: ***`, `Authorization: Bearer …` becomes `Authorization: ***`),
+the password in curl's `-u user:pw` / `--user`, and the values of
+`-b`/`--cookie` and `--oauth2-bearer`. This is still matching on names: a
+secret passed under a name that matches none of these, inside a URL
+(`https://user:pw@host`), or as a bare positional, is stored as typed. **The prompt is not a secret by that rule and is stored
 verbatim** — `-p "my password is hunter2"` ends up in `receipt.json` as
 typed. Pass `--redact-prompt` to replace the argument after `-p`,
 `--print` or `--prompt` (and a `--prompt=…` value) with `<redacted>`; a
@@ -554,7 +562,7 @@ returns and kills the whole tree, sends the leash itself Ctrl-C and SIGTERM
 at a temp dir). The Windows shim resolution and the cmd.exe refusal list
 are unit-tested with a fake shim directory on every platform.
 
-## Scope / limits (v0.1.4)
+## Scope / limits (v0.1.5)
 
 - Claude Code `-p` (non-interactive) is the supported path. Interactive
   sessions and other agents (Codex, Cursor) are on the roadmap — the
@@ -591,7 +599,7 @@ are unit-tested with a fake shim directory on every platform.
   covered by tests that run on Windows too (the suite passed there on Python
   3.11 for 0.1.2), but they were developed on Linux: no file written by a real
   PowerShell 5 was read.
-- **What 0.1.4 was run on:** Linux only, Python 3.10 to 3.14 (and pytest on
+- **What 0.1.5 was run on:** Linux only, Python 3.10 to 3.14 (and pytest on
   3.11). Not on Windows or macOS, and not against a real `claude`. Agent names
   in other letter cases are tested by name (and with a script really called
   `Claude` on POSIX), a Python without `sqlite3` is simulated, and the

@@ -1,16 +1,16 @@
 """Fleet tests (merged from claimlock): temp DBs, real CLI runs."""
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import os
 import sys
 import tempfile
 import unittest
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+from test_cli import capture_stderr_fd
+
 from shortleash import cli as cli_mod
 from shortleash import fleet as fleet_mod
 from shortleash import paths as paths_mod
-from test_cli import capture_stderr_fd
 
 # A no-op command that exists on every platform (`true` does not on Windows).
 NOOP = [sys.executable, "-c", "pass"]
@@ -32,8 +32,7 @@ class TestFleetStore(unittest.TestCase):
     def test_overlap_conflict(self):
         conn = fleet_mod.connect(tmpdb())
         fleet_mod.claim(conn, ["/tmp/fproj/src"], owner="a", ttl=60)
-        r = fleet_mod.claim(conn, ["/tmp/fproj/src/api/x.py"], owner="b",
-                            ttl=60)
+        r = fleet_mod.claim(conn, ["/tmp/fproj/src/api/x.py"], owner="b", ttl=60)
         self.assertFalse(r["ok"])
         self.assertEqual(r["conflicts"][0]["holder"]["owner"], "a")
 
@@ -65,8 +64,9 @@ class TestFleetCLI(unittest.TestCase):
 
     def test_fleet_claim_and_release(self):
         d = tempfile.mkdtemp()
-        code, err = self._run("run", "--fleet", "--claim", d, "--no-anomaly",
-                              "--", *NOOP)
+        code, err = self._run(
+            "run", "--fleet", "--claim", d, "--no-anomaly", "--", *NOOP
+        )
         self.assertEqual(code, 0)
         self.assertIn("fleet claim", err)
         # released after the run
@@ -77,8 +77,9 @@ class TestFleetCLI(unittest.TestCase):
         d = tempfile.mkdtemp()
         conn = fleet_mod.connect(self.db)
         fleet_mod.claim(conn, [d], owner="other-agent", ttl=600)
-        code, err = self._run("run", "--fleet", "--claim", d, "--no-anomaly",
-                              "--", *NOOP)
+        code, err = self._run(
+            "run", "--fleet", "--claim", d, "--no-anomaly", "--", *NOOP
+        )
         self.assertEqual(code, 0)  # not blocked
         self.assertIn("WARNING", err)
         self.assertIn("other-agent", err)

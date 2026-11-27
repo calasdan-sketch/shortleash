@@ -19,8 +19,6 @@ Real-subprocess tests remove PYTHONUNBUFFERED from the child's environment
 (it hides buffered-flush failures) and run the leash in its own session.
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import errno
 import io
 import json
@@ -35,14 +33,20 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 from shortleash import cli as cli_mod
 from shortleash import fleet as fleet_mod
 from shortleash import history as history_mod
-from shortleash import pricing
-from shortleash import proctree
+from shortleash import pricing, proctree
 from shortleash import receipt as receipt_mod
-from shortleash.guard import (BREACH_EXIT_CODE, CANNOT_START_EXIT_CODE,
-                              NO_TELEMETRY_EXIT_CODE, Guard, _EchoPump)
+from shortleash.guard import (
+    BREACH_EXIT_CODE,
+    CANNOT_START_EXIT_CODE,
+    NO_TELEMETRY_EXIT_CODE,
+    Guard,
+    _EchoPump,
+)
 
 PY = sys.executable
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,8 +65,14 @@ def _child_env() -> dict:
 
 
 def result_line(cost=None, usage=None, **extra) -> str:
-    ev = {"type": "result", "subtype": "success", "is_error": False,
-          "result": "done", "num_turns": 1, "session_id": "s"}
+    ev = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "result": "done",
+        "num_turns": 1,
+        "session_id": "s",
+    }
     if cost is not None:
         ev["total_cost_usd"] = cost
     if usage is not None:
@@ -73,8 +83,7 @@ def result_line(cost=None, usage=None, **extra) -> str:
 
 def printer(*lines: str) -> list:
     """A child that prints the given lines and exits 0."""
-    return [PY, "-c", "import sys\nfor l in sys.argv[1:]: print(l, flush=True)",
-            *lines]
+    return [PY, "-c", "import sys\nfor l in sys.argv[1:]: print(l, flush=True)", *lines]
 
 
 def run_guard(guard: Guard, argv: list, quiet_out=True):
@@ -91,8 +100,12 @@ def run_guard(guard: Guard, argv: list, quiet_out=True):
 
 def pid_alive(pid: int) -> bool:
     if os.name == "nt":
-        p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                           capture_output=True, text=True, timeout=30)
+        p = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return str(pid) in p.stdout
     try:
         os.kill(pid, 0)
@@ -129,6 +142,7 @@ def read_pid(path: str, seconds: float = 15.0) -> int:
 # ---------------------------------------------------------------------
 # H-1
 
+
 class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
     def test_result_only_stream_over_budget_is_a_breach(self):
         # the panel's repro: --budget 1, one result line reporting $50
@@ -145,7 +159,7 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
         self.assertIs(rec["breach_live"], False)
         text = receipt_mod.format_human(rec)
         self.assertIn("EXCEEDED:", text)
-        self.assertNotIn("STOPPED:", text)   # nothing was stopped
+        self.assertNotIn("STOPPED:", text)  # nothing was stopped
         self.assertNotIn("within guardrails", text)
         self.assertNotIn(chr(0x2713), text)
 
@@ -164,28 +178,37 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
         self.assertEqual(rec["enforced"], ["budget"])
         self.assertEqual(rec["enforced_live"], {"budget": False})
         self.assertIsNone(rec["breach_live"])
-        self.assertTrue(any("after the run" in w for w in rec["warnings"]),
-                        rec["warnings"])
+        self.assertTrue(
+            any("after the run" in w for w in rec["warnings"]), rec["warnings"]
+        )
         text = receipt_mod.format_human(rec)
         self.assertIn("finished within guardrails", text)
         self.assertIn("after the run", text)
 
     def test_live_estimate_under_the_cap_but_final_report_over_it(self):
-        usage_event = json.dumps({"type": "assistant", "message": {
-            "id": "m1", "content": [],
-            "usage": {"input_tokens": 1000, "output_tokens": 100}}})
+        usage_event = json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "m1",
+                    "content": [],
+                    "usage": {"input_tokens": 1000, "output_tokens": 100},
+                },
+            }
+        )
         g = Guard(budget=1.0, quiet=True, anomaly=None)
         code, rec, _ = run_guard(g, printer(usage_event, result_line(cost=5)))
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("after the fact", rec["breach_reason"])
         self.assertIn("live estimate", rec["breach_reason"])
         self.assertIs(rec["enforced_live"]["budget"], True)  # it could have
-        self.assertIs(rec["breach_live"], False)             # but it did not
+        self.assertIs(rec["breach_live"], False)  # but it did not
 
     def test_token_cap_is_checked_against_the_result_usage(self):
         g = Guard(max_tokens=1000, quiet=True, anomaly=None)
-        code, rec, _ = run_guard(g, printer(result_line(
-            usage={"input_tokens": 600000, "output_tokens": 10})))
+        code, rec, _ = run_guard(
+            g, printer(result_line(usage={"input_tokens": 600000, "output_tokens": 10}))
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("token cap exceeded", rec["breach_reason"])
         self.assertIn("after the fact", rec["breach_reason"])
@@ -200,21 +223,32 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
                 code, rec, _ = run_guard(g, printer(result_line(cost=cost)))
                 self.assertEqual(code, BREACH_EXIT_CODE)
                 self.assertTrue(rec["breached"])
-                self.assertIn("budget exceeded after the fact",
-                              rec["breach_reason"])
+                self.assertIn("budget exceeded after the fact", rec["breach_reason"])
 
     def test_the_token_cap_is_exact_for_a_final_report(self):
-        for total, over in ((999, False), (1000, False), (1001, True),
-                            (1500, True), (1999, True)):
+        for total, over in (
+            (999, False),
+            (1000, False),
+            (1001, True),
+            (1500, True),
+            (1999, True),
+        ):
             with self.subTest(total=total):
                 g = Guard(max_tokens=1000, quiet=True, anomaly=None)
-                code, rec, _ = run_guard(g, printer(result_line(
-                    usage={"input_tokens": total - 10, "output_tokens": 10})))
+                code, rec, _ = run_guard(
+                    g,
+                    printer(
+                        result_line(
+                            usage={"input_tokens": total - 10, "output_tokens": 10}
+                        )
+                    ),
+                )
                 self.assertEqual(rec["breached"], over)
                 self.assertEqual(code, BREACH_EXIT_CODE if over else 0)
                 if over:
-                    self.assertIn("token cap exceeded after the fact",
-                                  rec["breach_reason"])
+                    self.assertIn(
+                        "token cap exceeded after the fact", rec["breach_reason"]
+                    )
 
     def test_spawn_cap_cannot_be_enforced_without_assistant_events(self):
         g = Guard(max_spawns=1, quiet=True, anomaly=None)
@@ -224,8 +258,9 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
 
     def test_non_finite_reported_cost_fails_closed(self):
         g = Guard(budget=5.0, quiet=True, anomaly=None)
-        code, rec, _ = run_guard(g, printer(
-            '{"type":"result","total_cost_usd":1e999,"is_error":false}'))
+        code, rec, _ = run_guard(
+            g, printer('{"type":"result","total_cost_usd":1e999,"is_error":false}')
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("malformed telemetry", rec["breach_reason"])
         self.assertNotIn("Infinity", json.dumps(rec))
@@ -233,7 +268,7 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
             raw = f.read()
         self.assertNotIn("Infinity", raw)
         self.assertNotIn("NaN", raw)
-        if os.path.exists(g.history_path):   # nothing usable was reported
+        if os.path.exists(g.history_path):  # nothing usable was reported
             with open(g.history_path, encoding="utf-8") as f:
                 self.assertNotIn("Infinity", f.read())
 
@@ -242,9 +277,19 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
         rp = os.path.join(tmp, "r.json")
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            code = cli_mod.main(["run", "--budget", "1", "--receipt", rp,
-                                 "--history-path", os.path.join(tmp, "h"),
-                                 "--"] + printer(result_line(cost=50)))
+            code = cli_mod.main(
+                [
+                    "run",
+                    "--budget",
+                    "1",
+                    "--receipt",
+                    rp,
+                    "--history-path",
+                    os.path.join(tmp, "h"),
+                    "--",
+                ]
+                + printer(result_line(cost=50))
+            )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIn("EXCEEDED:", err.getvalue())
         self.assertNotIn("finished within guardrails", err.getvalue())
@@ -257,13 +302,13 @@ class TestFinalReportIsComparedWithTheCaps(unittest.TestCase):
         self.assertEqual(rec["enforced_live"], {"budget": True})
         self.assertIsNone(rec["breach_live"])
         self.assertFalse(any("after the run" in w for w in rec["warnings"]))
-        self.assertIn("finished within guardrails",
-                      receipt_mod.format_human(rec))
+        self.assertIn("finished within guardrails", receipt_mod.format_human(rec))
         # and a live breach is still STOPPED, with breach_live true
         g = Guard(budget=0.05, quiet=True, anomaly=None, grace_period=1.0)
-        code, rec, _ = run_guard(g, [PY, SIM, "--turns", "30",
-                                     "--tokens-per-turn", "15000",
-                                     "--delay", "0.05"])
+        code, rec, _ = run_guard(
+            g,
+            [PY, SIM, "--turns", "30", "--tokens-per-turn", "15000", "--delay", "0.05"],
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIs(rec["breach_live"], True)
         self.assertIn("STOPPED:", receipt_mod.format_human(rec))
@@ -277,7 +322,8 @@ SLEEPING_AGENT = (
     "open(sys.argv[1], 'w', encoding='utf-8').write(str(os.getpid())); "
     "sys.stdout.write(json.dumps({'type': 'system', 'subtype': 'init', "
     "'model': 'claude-sonnet-4-5', 'session_id': 'x'}) + chr(10)); "
-    "sys.stdout.flush(); time.sleep(120)")
+    "sys.stdout.flush(); time.sleep(120)"
+)
 
 
 def _leash(*args: str, stdout=subprocess.DEVNULL, stderr=None, preexec=None):
@@ -286,9 +332,15 @@ def _leash(*args: str, stdout=subprocess.DEVNULL, stderr=None, preexec=None):
     preexec (the nohup test), it starts with the default signals."""
     if preexec is None:
         preexec = _isolate.DEFAULT_SIGNALS
-    return subprocess.Popen([PY, "-m", "shortleash", "run", *args], cwd=REPO,
-                            stdout=stdout, stderr=stderr, env=_child_env(),
-                            start_new_session=True, preexec_fn=preexec)
+    return subprocess.Popen(
+        [PY, "-m", "shortleash", "run", *args],
+        cwd=REPO,
+        stdout=stdout,
+        stderr=stderr,
+        env=_child_env(),
+        start_new_session=True,
+        preexec_fn=preexec,
+    )
 
 
 @unittest.skipUnless(POSIX, "POSIX signals")
@@ -300,11 +352,24 @@ class TestHangupAndQuitToTheLeash(unittest.TestCase):
         self.errpath = os.path.join(tmp, "err.txt")
         self.errf = open(self.errpath, "w", encoding="utf-8")
         self.addCleanup(self.errf.close)
-        p = _leash("--timeout", "600", "--grace-period", "1",
-                   "--history-path", os.path.join(tmp, "h.jsonl"),
-                   "--receipt", self.rp, *extra, "--", PY, "-c",
-                   SLEEPING_AGENT, self.pidfile, stderr=self.errf,
-                   preexec=preexec)
+        p = _leash(
+            "--timeout",
+            "600",
+            "--grace-period",
+            "1",
+            "--history-path",
+            os.path.join(tmp, "h.jsonl"),
+            "--receipt",
+            self.rp,
+            *extra,
+            "--",
+            PY,
+            "-c",
+            SLEEPING_AGENT,
+            self.pidfile,
+            stderr=self.errf,
+            preexec=preexec,
+        )
         self.agent = read_pid(self.pidfile)
         time.sleep(0.4)  # let the leash reach its wait loop
         self.addCleanup(self._cleanup, p)
@@ -334,8 +399,10 @@ class TestHangupAndQuitToTheLeash(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.fail(f"the leash did not return after {name}")
         self.assertEqual(rc, code)
-        self.assertTrue(wait_dead(self.agent, 10),
-                        f"the agent kept running after the leash got {name}")
+        self.assertTrue(
+            wait_dead(self.agent, 10),
+            f"the agent kept running after the leash got {name}",
+        )
         rec = self._receipt()
         self.assertTrue(rec["breached"])
         self.assertIn(name, rec["breach_reason"])
@@ -353,6 +420,7 @@ class TestHangupAndQuitToTheLeash(unittest.TestCase):
         # `nohup shortleash run ...`: the run must survive the terminal
         def ignore_hup():
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
         p = self._start(preexec=ignore_hup)
         os.kill(p.pid, signal.SIGHUP)
         time.sleep(1.0)
@@ -367,27 +435,29 @@ class TestHangupAndQuitToTheLeash(unittest.TestCase):
         p = self._start()
         os.kill(p.pid, signal.SIGKILL)
         p.wait(timeout=30)
-        self.assertTrue(wait_dead(self.agent, 10),
-                        "the agent outlived a SIGKILLed leash")
+        self.assertTrue(
+            wait_dead(self.agent, 10), "the agent outlived a SIGKILLed leash"
+        )
 
 
 class TestSignalExitCodes(unittest.TestCase):
     def test_signal_names_map_to_shell_style_codes(self):
         from shortleash import guard as guard_mod
+
         codes = guard_mod.SIGNAL_EXIT_CODES
         self.assertEqual(codes["SIGINT"], 130)
         self.assertEqual(codes["SIGTERM"], 143)
         self.assertEqual(codes["SIGHUP"], 129)
         self.assertEqual(codes["SIGQUIT"], 131)
-        self.assertEqual(codes["SIGBREAK"], 143)   # Windows Ctrl-Break
+        self.assertEqual(codes["SIGBREAK"], 143)  # Windows Ctrl-Break
 
     def test_handlers_are_installed_only_for_signals_that_exist(self):
         g = Guard(quiet=True)
         seen = []
-        with mock.patch.object(signal, "signal",
-                               lambda n, h: seen.append(n) or signal.SIG_DFL):
-            with mock.patch.object(signal, "getsignal",
-                                   lambda n: signal.SIG_DFL):
+        with mock.patch.object(
+            signal, "signal", lambda n, h: seen.append(n) or signal.SIG_DFL
+        ):
+            with mock.patch.object(signal, "getsignal", lambda n: signal.SIG_DFL):
                 g._install_handlers()
         for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK"):
             num = getattr(signal, name, None)
@@ -423,8 +493,7 @@ class TestTheSummaryCannotBreakTheExitCode(unittest.TestCase):
         g = Guard(budget=1.0, anomaly=None)
         g.receipt_path = os.path.join(tmp, "r.json")
         g.history_path = os.path.join(tmp, "h.jsonl")
-        with mock.patch.object(sys, "stderr", Gone()), \
-                redirect_stdout(io.StringIO()):
+        with mock.patch.object(sys, "stderr", Gone()), redirect_stdout(io.StringIO()):
             code = g.run(printer(result_line(cost=50)))
         self.assertEqual(code, BREACH_EXIT_CODE)
         with open(g.receipt_path, encoding="utf-8") as f:
@@ -447,7 +516,8 @@ CHATTY_SPENDER = (
     "print(json.dumps({'type': 'assistant', 'message': {'id': 'm1', "
     "'content': [], 'usage': {'input_tokens': 1000000, "
     "'output_tokens': 0}}}), flush=True)\n"
-    "time.sleep(120)\n")
+    "time.sleep(120)\n"
+)
 
 
 class TestAStalledReaderDoesNotBlindTheCaps(unittest.TestCase):
@@ -458,12 +528,32 @@ class TestAStalledReaderDoesNotBlindTheCaps(unittest.TestCase):
         # stdout is a pipe that this test never reads: the leash's echo of
         # the chatter fills it and blocks.
         leash = subprocess.Popen(
-            [PY, "-m", "shortleash", "run", "--budget", "1", "--quiet",
-             "--grace-period", "1", "--receipt", rp,
-             "--history-path", os.path.join(tmp, "h.jsonl"), "--",
-             PY, "-c", CHATTY_SPENDER, pidfile],
-            cwd=REPO, env=_child_env(), stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+            [
+                PY,
+                "-m",
+                "shortleash",
+                "run",
+                "--budget",
+                "1",
+                "--quiet",
+                "--grace-period",
+                "1",
+                "--receipt",
+                rp,
+                "--history-path",
+                os.path.join(tmp, "h.jsonl"),
+                "--",
+                PY,
+                "-c",
+                CHATTY_SPENDER,
+                pidfile,
+            ],
+            cwd=REPO,
+            env=_child_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         agent = None
         rc = None
         try:
@@ -472,7 +562,8 @@ class TestAStalledReaderDoesNotBlindTheCaps(unittest.TestCase):
             self.assertTrue(
                 wait_dead(agent, 20),
                 "the agent was still running 20 s after it reported $15 "
-                "against a $1 budget: a reader that stalls blinded the caps")
+                "against a $1 budget: a reader that stalls blinded the caps",
+            )
             self.assertLess(time.monotonic() - started, 12)
             deadline = time.monotonic() + 15
             while not os.path.exists(rp) and time.monotonic() < deadline:
@@ -513,8 +604,9 @@ class TestEchoPump(unittest.TestCase):
         started = time.monotonic()
         for _ in range(5000):
             pump.put("x" * 99 + "\n")
-        self.assertLess(time.monotonic() - started, 5.0,
-                        "put() waited for the stalled writer")
+        self.assertLess(
+            time.monotonic() - started, 5.0, "put() waited for the stalled writer"
+        )
         self.assertGreater(pump.dropped, 4000)
         self.assertLessEqual(pump.pending(), 11)
         self.assertFalse(pump.close(stall=0.3), "a stuck writer cannot drain")
@@ -526,8 +618,9 @@ class TestEchoPump(unittest.TestCase):
         def slow(line):
             time.sleep(0.1)
             seen.append(line)
+
         pump = _EchoPump(slow)
-        for i in range(12):                   # 1.2 s in all, stall limit 0.5 s
+        for i in range(12):  # 1.2 s in all, stall limit 0.5 s
             pump.put("%d\n" % i)
         self.assertTrue(pump.close(stall=0.5))
         self.assertEqual(len(seen), 12)
@@ -551,8 +644,10 @@ class TestAGuardWhoseStdoutIsStuck(unittest.TestCase):
         lines = ["chatter %d" % i for i in range(50)]
         g = Guard(budget=1.0, quiet=True, anomaly=None)
         keep = sys.stdout
-        with mock.patch.object(Guard, "_echo_line", stuck), \
-                mock.patch.object(sys, "stdout", io.StringIO()):
+        with (
+            mock.patch.object(Guard, "_echo_line", stuck),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
             started = time.monotonic()
             code, rec, _ = run_guard(g, printer(*lines, result_line(cost=0.5)))
             took = time.monotonic() - started
@@ -560,8 +655,9 @@ class TestAGuardWhoseStdoutIsStuck(unittest.TestCase):
         self.assertIsNot(swapped, keep)
         self.assertEqual(code, 0)
         self.assertLess(took, 20)
-        self.assertTrue(any("not keeping up" in w for w in rec["warnings"]),
-                        rec["warnings"])
+        self.assertTrue(
+            any("not keeping up" in w for w in rec["warnings"]), rec["warnings"]
+        )
         self.assertTrue(any("not echoed" in w for w in rec["warnings"]))
         # the cap was checked on every line regardless
         self.assertEqual(rec["cost_usd"], 0.5)
@@ -576,8 +672,9 @@ ONE_M_INPUT = {"input": 1000000, "output": 0, "cache_write": 0, "cache_read": 0}
 def _pricing_file(text_or_obj) -> str:
     path = os.path.join(_tmp(), "pricing.json")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(text_or_obj if isinstance(text_or_obj, str)
-                else json.dumps(text_or_obj))
+        f.write(
+            text_or_obj if isinstance(text_or_obj, str) else json.dumps(text_or_obj)
+        )
     return path
 
 
@@ -589,8 +686,7 @@ class TestPricingLookup(unittest.TestCase):
         # the panel's repro: opus-4-5 priced at 15 although the file says 5
         t = pricing.load_table(_pricing_file({"opus-4-5": [5, 25]}), environ={})
         self.assertAlmostEqual(self._cost("claude-opus-4-5", t), 5.0)
-        self.assertEqual(pricing._rate_for("claude-opus-4-5", t.rates),
-                         (5.0, 25.0))
+        self.assertEqual(pricing._rate_for("claude-opus-4-5", t.rates), (5.0, 25.0))
         self.assertAlmostEqual(self._cost("claude-opus-4-1", t), 15.0)
 
     def test_an_override_with_a_shorter_key_still_beats_the_builtin_table(self):
@@ -602,14 +698,16 @@ class TestPricingLookup(unittest.TestCase):
 
     def test_the_longest_matching_key_wins(self):
         t = pricing.load_table(
-            _pricing_file({"claude": [1, 5], "opus-4-1": [2, 10]}), environ={})
+            _pricing_file({"claude": [1, 5], "opus-4-1": [2, 10]}), environ={}
+        )
         self.assertAlmostEqual(self._cost("claude-opus-4-1", t), 2.0)
-        plain = {"sonnet": (3.0, 15.0), "sonnet-4-5": (9.0, 9.0),
-                 "default": (3.0, 15.0)}
-        self.assertEqual(pricing._rate_for("claude-sonnet-4-5", plain),
-                         (9.0, 9.0))
-        self.assertEqual(pricing._rate_for("claude-sonnet-3", plain),
-                         (3.0, 15.0))
+        plain = {
+            "sonnet": (3.0, 15.0),
+            "sonnet-4-5": (9.0, 9.0),
+            "default": (3.0, 15.0),
+        }
+        self.assertEqual(pricing._rate_for("claude-sonnet-4-5", plain), (9.0, 9.0))
+        self.assertEqual(pricing._rate_for("claude-sonnet-3", plain), (3.0, 15.0))
 
     def test_which_entry_priced_a_model(self):
         t = pricing.load_table(None, environ={})
@@ -618,18 +716,24 @@ class TestPricingLookup(unittest.TestCase):
         self.assertEqual(pricing.match("", t)[0], "default")
 
     def test_non_finite_and_negative_rates_are_refused(self):
-        for text in ('{"sonnet": [NaN, 1]}', '{"sonnet": [1, NaN]}',
-                     '{"sonnet": [Infinity, 1]}', '{"sonnet": [1, -Infinity]}',
-                     '{"sonnet": [1, 1e999]}', '{"sonnet": [-1, 5]}',
-                     '{"sonnet": [1, -5]}', '{"default": [-0.5, 1]}'):
+        for text in (
+            '{"sonnet": [NaN, 1]}',
+            '{"sonnet": [1, NaN]}',
+            '{"sonnet": [Infinity, 1]}',
+            '{"sonnet": [1, -Infinity]}',
+            '{"sonnet": [1, 1e999]}',
+            '{"sonnet": [-1, 5]}',
+            '{"sonnet": [1, -5]}',
+            '{"default": [-0.5, 1]}',
+        ):
             with self.assertRaises(ValueError, msg=text) as cm:
                 pricing.load_table(_pricing_file(text), environ={})
-            self.assertIn("sonnet" if "sonnet" in text else "default",
-                          str(cm.exception))
+            self.assertIn(
+                "sonnet" if "sonnet" in text else "default", str(cm.exception)
+            )
 
     def test_zero_rates_are_allowed_and_an_empty_key_is_not(self):
-        t = pricing.load_table(_pricing_file({"free-model": [0, 0]}),
-                               environ={})
+        t = pricing.load_table(_pricing_file({"free-model": [0, 0]}), environ={})
         self.assertAlmostEqual(self._cost("free-model-1", t), 0.0)
         with self.assertRaises(ValueError):
             pricing.load_table(_pricing_file({"": [1, 1]}), environ={})
@@ -637,20 +741,29 @@ class TestPricingLookup(unittest.TestCase):
     def test_a_bad_pricing_file_is_a_clean_exit_2(self):
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            code = cli_mod.main(["run", "--pricing",
-                                 _pricing_file('{"sonnet": [NaN, 1]}'),
-                                 "--"] + printer("x"))
+            code = cli_mod.main(
+                ["run", "--pricing", _pricing_file('{"sonnet": [NaN, 1]}'), "--"]
+                + printer("x")
+            )
         self.assertEqual(code, 2)
         self.assertIn("pricing", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
 
 
 def usage_run(model, table=None):
-    init = json.dumps({"type": "system", "subtype": "init", "model": model,
-                       "session_id": "s"})
-    msg = json.dumps({"type": "assistant", "message": {
-        "id": "m1", "content": [],
-        "usage": {"input_tokens": 1000, "output_tokens": 100}}})
+    init = json.dumps(
+        {"type": "system", "subtype": "init", "model": model, "session_id": "s"}
+    )
+    msg = json.dumps(
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "content": [],
+                "usage": {"input_tokens": 1000, "output_tokens": 100},
+            },
+        }
+    )
     g = Guard(budget=50.0, quiet=True, anomaly=None, pricing_table=table)
     return run_guard(g, printer(init, msg))
 
@@ -660,8 +773,10 @@ class TestAnAssumedPriceIsSaid(unittest.TestCase):
         code, rec, _ = usage_run("mystery-model-9")
         self.assertEqual(code, 0)
         self.assertIs(rec["price_assumed"], True)
-        self.assertTrue(any("mystery-model-9" in w and "fallback" in w
-                            for w in rec["warnings"]), rec["warnings"])
+        self.assertTrue(
+            any("mystery-model-9" in w and "fallback" in w for w in rec["warnings"]),
+            rec["warnings"],
+        )
 
     def test_a_known_model_is_not(self):
         code, rec, _ = usage_run("claude-sonnet-4-5")
@@ -683,13 +798,28 @@ class TestAnAssumedPriceIsSaid(unittest.TestCase):
         self.assertIs(rec["price_assumed"], False)
 
     def test_the_notice_is_printed_once_on_stderr_unless_quiet(self):
-        init = json.dumps({"type": "system", "subtype": "init",
-                           "model": "mystery-model-9", "session_id": "s"})
-        msgs = [json.dumps({"type": "assistant", "message": {
-            "id": "m%d" % i, "content": [],
-            "usage": {"input_tokens": 10, "output_tokens": 1}}})
-            for i in range(5)]
-        g = Guard(budget=50.0, anomaly=None)          # not quiet
+        init = json.dumps(
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "mystery-model-9",
+                "session_id": "s",
+            }
+        )
+        msgs = [
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "id": "m%d" % i,
+                        "content": [],
+                        "usage": {"input_tokens": 10, "output_tokens": 1},
+                    },
+                }
+            )
+            for i in range(5)
+        ]
+        g = Guard(budget=50.0, anomaly=None)  # not quiet
         code, rec, err = run_guard(g, printer(init, *msgs))
         self.assertEqual(err.count("[shortleash] warning:"), 1, err)  # live, once
         self.assertEqual(err.count("is not in the pricing table"), 2, err)  # + receipt
@@ -697,6 +827,7 @@ class TestAnAssumedPriceIsSaid(unittest.TestCase):
 
 # ---------------------------------------------------------------------
 # M-5
+
 
 class TestCapsMustBeFiniteNumbers(unittest.TestCase):
     def _refused(self, *args):
@@ -720,25 +851,33 @@ class TestCapsMustBeFiniteNumbers(unittest.TestCase):
         self.assertIn("--budget must be a finite number", text)
 
     def test_a_negative_grace_period_is_refused(self):
-        self.assertIn("--grace-period must be >= 0",
-                      self._refused("--grace-period", "-1"))
+        self.assertIn(
+            "--grace-period must be >= 0", self._refused("--grace-period", "-1")
+        )
 
     def test_ordinary_values_still_pass(self):
-        for args in (["--budget", "0"], ["--budget", "2.5"],
-                     ["--timeout", "30"], ["--grace-period", "0"],
-                     ["--anomaly", "5"]):
+        for args in (
+            ["--budget", "0"],
+            ["--budget", "2.5"],
+            ["--timeout", "30"],
+            ["--grace-period", "0"],
+            ["--anomaly", "5"],
+        ):
             tmp = _tmp()
             err = io.StringIO()
             with redirect_stderr(err), redirect_stdout(io.StringIO()):
                 code = cli_mod.main(
-                    ["run", "--quiet", "--history-path",
-                     os.path.join(tmp, "h")] + args + ["--"]
-                    + printer("hello"))
+                    ["run", "--quiet", "--history-path", os.path.join(tmp, "h")]
+                    + args
+                    + ["--"]
+                    + printer("hello")
+                )
             self.assertIn(code, (0, NO_TELEMETRY_EXIT_CODE), args)
 
 
 # ---------------------------------------------------------------------
 # M-6
+
 
 class TestACommandThatCannotBeStarted(unittest.TestCase):
     def _cli(self, argv, *flags):
@@ -746,8 +885,18 @@ class TestACommandThatCannotBeStarted(unittest.TestCase):
         rp = os.path.join(tmp, "r.json")
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            code = cli_mod.main(["run", "--receipt", rp, "--history-path",
-                                 os.path.join(tmp, "h"), *flags, "--"] + argv)
+            code = cli_mod.main(
+                [
+                    "run",
+                    "--receipt",
+                    rp,
+                    "--history-path",
+                    os.path.join(tmp, "h"),
+                    *flags,
+                    "--",
+                ]
+                + argv
+            )
         text = err.getvalue()
         self.assertNotIn("Traceback", text)
         self.assertFalse(os.path.exists(rp), "no run happened: no receipt")
@@ -786,7 +935,7 @@ class TestACommandThatCannotBeStarted(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write("x")
         code, text = self._cli([os.path.join(path, "inside")])
-        self.assertIn(code, (CANNOT_START_EXIT_CODE, 2))   # ENOTDIR / ENOENT
+        self.assertIn(code, (CANNOT_START_EXIT_CODE, 2))  # ENOTDIR / ENOENT
         self.assertIn("shortleash: error:", text)
 
     def test_not_found_keeps_exit_2(self):
@@ -798,10 +947,13 @@ class TestACommandThatCannotBeStarted(unittest.TestCase):
 # ---------------------------------------------------------------------
 # L-7
 
+
 def _strict_loads(text: str):
     """json.loads that refuses the non-standard NaN / Infinity tokens."""
+
     def refuse(token):
         raise ValueError("non-standard JSON token: " + token)
+
     return json.loads(text, parse_constant=refuse)
 
 
@@ -825,8 +977,11 @@ def _garbage_db() -> str:
 class TestAnUnusableStateDirIsNotATraceback(unittest.TestCase):
     def _fleet_list(self, db):
         err, out = io.StringIO(), io.StringIO()
-        with mock.patch.object(fleet_mod, "DB_PATH", db), \
-                redirect_stderr(err), redirect_stdout(out):
+        with (
+            mock.patch.object(fleet_mod, "DB_PATH", db),
+            redirect_stderr(err),
+            redirect_stdout(out),
+        ):
             code = cli_mod.main(["fleet", "list"])
         return code, err.getvalue()
 
@@ -849,20 +1004,31 @@ class TestAnUnusableStateDirIsNotATraceback(unittest.TestCase):
             tmp = _tmp()
             rp = os.path.join(tmp, "r.json")
             err, out = io.StringIO(), io.StringIO()
-            with mock.patch.object(fleet_mod, "DB_PATH", db), \
-                    redirect_stderr(err), redirect_stdout(out):
+            with (
+                mock.patch.object(fleet_mod, "DB_PATH", db),
+                redirect_stderr(err),
+                redirect_stdout(out),
+            ):
                 code = cli_mod.main(
-                    ["run", "--fleet", "--quiet", "--receipt", rp,
-                     "--history-path", os.path.join(tmp, "h"), "--"]
-                    + printer("the-agent-ran"))
+                    [
+                        "run",
+                        "--fleet",
+                        "--quiet",
+                        "--receipt",
+                        rp,
+                        "--history-path",
+                        os.path.join(tmp, "h"),
+                        "--",
+                    ]
+                    + printer("the-agent-ran")
+                )
             self.assertIn("the-agent-ran", out.getvalue())
             self.assertIn(code, (0, NO_TELEMETRY_EXIT_CODE))
             self.assertIn("fleet", err.getvalue())
             self.assertIn("WITHOUT a claim", err.getvalue())
             self.assertNotIn("Traceback", err.getvalue())
             with open(rp, encoding="utf-8") as f:
-                self.assertTrue(any("fleet" in w
-                                    for w in json.load(f)["warnings"]))
+                self.assertTrue(any("fleet" in w for w in json.load(f)["warnings"]))
 
     def test_an_unwritable_history_is_a_warning_in_the_receipt(self):
         blocker = os.path.join(_tmp(), "not-a-dir")
@@ -876,43 +1042,63 @@ class TestAnUnusableStateDirIsNotATraceback(unittest.TestCase):
         self.assertEqual(code, 0)
         with open(g.receipt_path, encoding="utf-8") as f:
             rec = json.load(f)
-        self.assertTrue(any("history" in w for w in rec["warnings"]),
-                        rec["warnings"])
+        self.assertTrue(any("history" in w for w in rec["warnings"]), rec["warnings"])
 
 
 class TestNoBareInfinityOrNaN(unittest.TestCase):
     def test_write_receipt_turns_non_finite_numbers_into_null(self):
         path = os.path.join(_tmp(), "r.json")
         receipt_mod.write_receipt(
-            {"cost_usd": float("inf"), "x": [float("nan"), 1.5],
-             "nested": {"y": float("-inf")}}, path)
+            {
+                "cost_usd": float("inf"),
+                "x": [float("nan"), 1.5],
+                "nested": {"y": float("-inf")},
+            },
+            path,
+        )
         with open(path, encoding="utf-8") as f:
             data = _strict_loads(f.read())
-        self.assertEqual(data, {"cost_usd": None, "x": [None, 1.5],
-                                "nested": {"y": None}})
+        self.assertEqual(
+            data, {"cost_usd": None, "x": [None, 1.5], "nested": {"y": None}}
+        )
 
     def test_a_non_finite_cost_is_n_a_in_the_receipt(self):
         rec = receipt_mod.build_receipt(
-            command=["x"], started_at=0.0, ended_at=1.0, breached=False,
-            breach_reason=None, cost_usd=float("inf"), cost_estimated=True,
-            usage={}, num_turns=0, spawns=0, exit_code=0, model="m",
-            session_id="s")
+            command=["x"],
+            started_at=0.0,
+            ended_at=1.0,
+            breached=False,
+            breach_reason=None,
+            cost_usd=float("inf"),
+            cost_estimated=True,
+            usage={},
+            num_turns=0,
+            spawns=0,
+            exit_code=0,
+            model="m",
+            session_id="s",
+        )
         self.assertIsNone(rec["cost_usd"])
-        self.assertTrue(any("not a finite number" in w
-                            for w in rec["warnings"]))
+        self.assertTrue(any("not a finite number" in w for w in rec["warnings"]))
         text = receipt_mod.format_human(rec)
         self.assertIn("n/a (not a finite number)", text)
         self.assertNotIn("no usage data", text)
 
     def test_history_never_stores_or_trusts_a_non_finite_figure(self):
         path = os.path.join(_tmp(), "h.jsonl")
-        base = {"agent": "a", "tokens": {"input": 10}, "breached": False,
-                "ended_at": "t"}
+        base = {
+            "agent": "a",
+            "tokens": {"input": 10},
+            "breached": False,
+            "ended_at": "t",
+        }
         history_mod.record(dict(base, cost_usd=float("inf")), path)
-        self.assertFalse(os.path.exists(path) and os.path.getsize(path) > 0,
-                         "a run with an infinite cost must not be recorded")
+        self.assertFalse(
+            os.path.exists(path) and os.path.getsize(path) > 0,
+            "a run with an infinite cost must not be recorded",
+        )
         history_mod.record(dict(base, cost_usd=1.0), path)
-        with open(path, "a", encoding="utf-8") as f:   # a legacy bad line
+        with open(path, "a", encoding="utf-8") as f:  # a legacy bad line
             f.write('{"agent": "a", "cost_usd": Infinity, "tokens": 5}' + chr(10))
         with open(path, encoding="utf-8") as f:
             for line in f.read().splitlines()[:1]:
@@ -923,9 +1109,11 @@ class TestNoBareInfinityOrNaN(unittest.TestCase):
         self.assertTrue(any("corrupt" in w for w in warnings), warnings)
 
     def test_absurd_usage_is_a_clean_breach_not_a_traceback(self):
-        huge = "1" + "0" * 400            # an integer far beyond any float
-        line = ('{"type":"assistant","message":{"id":"m","content":[],'
-                '"usage":{"input_tokens":' + huge + '}}}')
+        huge = "1" + "0" * 400  # an integer far beyond any float
+        line = (
+            '{"type":"assistant","message":{"id":"m","content":[],'
+            '"usage":{"input_tokens":' + huge + "}}}"
+        )
         g = Guard(budget=1.0, quiet=True, anomaly=None)
         code, rec, err = run_guard(g, printer(line))
         self.assertEqual(code, BREACH_EXIT_CODE)
@@ -936,8 +1124,10 @@ class TestNoBareInfinityOrNaN(unittest.TestCase):
 
     def test_absurd_usage_without_a_cap_still_ends_cleanly(self):
         huge = "1" + "0" * 400
-        line = ('{"type":"assistant","message":{"id":"m","content":[],'
-                '"usage":{"input_tokens":' + huge + '}}}')
+        line = (
+            '{"type":"assistant","message":{"id":"m","content":[],'
+            '"usage":{"input_tokens":' + huge + "}}}"
+        )
         g = Guard(max_spawns=5, quiet=True, anomaly=None)
         code, rec, err = run_guard(g, printer(line))
         self.assertEqual(code, 0)
@@ -955,17 +1145,32 @@ class TestNoBareInfinityOrNaN(unittest.TestCase):
 # L-8: the mutants that survived every earlier test. Each test below fails
 # when the line named in its docstring is changed the way the mutant did.
 
+
 def usage_event(mid, input_tokens=0, output_tokens=0, spawns=0):
-    blocks = [{"type": "tool_use", "id": "%s-t%d" % (mid, i), "name": "Agent",
-               "input": {}} for i in range(spawns)]
-    return json.dumps({"type": "assistant", "message": {
-        "id": mid, "content": blocks,
-        "usage": {"input_tokens": input_tokens,
-                  "output_tokens": output_tokens}}})
+    blocks = [
+        {"type": "tool_use", "id": "%s-t%d" % (mid, i), "name": "Agent", "input": {}}
+        for i in range(spawns)
+    ]
+    return json.dumps(
+        {
+            "type": "assistant",
+            "message": {
+                "id": mid,
+                "content": blocks,
+                "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
+            },
+        }
+    )
 
 
-INIT_SONNET = json.dumps({"type": "system", "subtype": "init",
-                          "model": "claude-sonnet-4-5", "session_id": "s"})
+INIT_SONNET = json.dumps(
+    {
+        "type": "system",
+        "subtype": "init",
+        "model": "claude-sonnet-4-5",
+        "session_id": "s",
+    }
+)
 
 
 class TestTheCapComparisonsAreExact(unittest.TestCase):
@@ -979,17 +1184,17 @@ class TestTheCapComparisonsAreExact(unittest.TestCase):
         # guard.py _check_caps: `estimated_cost() > self.budget` (mutant: x2)
         g = Guard(budget=2.0, quiet=True, anomaly=None)
         code, rec, _ = self._run(g, usage_event("m", input_tokens=1000000))
-        self.assertEqual(code, BREACH_EXIT_CODE)       # $3 > $2
+        self.assertEqual(code, BREACH_EXIT_CODE)  # $3 > $2
         self.assertIs(rec["breach_live"], True)
         self.assertNotIn("after the fact", rec["breach_reason"])
 
     def test_budget_exactly_at_the_cap_and_one_token_over(self):
         g = Guard(budget=3.0, quiet=True, anomaly=None)
         code, rec, _ = self._run(g, usage_event("m", input_tokens=1000000))
-        self.assertEqual(code, 0)                       # $3.00 is not > $3
+        self.assertEqual(code, 0)  # $3.00 is not > $3
         g = Guard(budget=3.0, quiet=True, anomaly=None)
         code, rec, _ = self._run(g, usage_event("m", input_tokens=1000001))
-        self.assertEqual(code, BREACH_EXIT_CODE)        # $3.000003 > $3
+        self.assertEqual(code, BREACH_EXIT_CODE)  # $3.000003 > $3
 
     def test_token_cap_trips_at_one_and_a_half_times_the_cap(self):
         # guard.py _check_caps: `total_tokens() > self.max_tokens` (mutant: x2)
@@ -1004,12 +1209,14 @@ class TestTheCapComparisonsAreExact(unittest.TestCase):
 
     def test_token_cap_exactly_at_the_cap_and_one_over(self):
         g = Guard(max_tokens=1000, quiet=True, anomaly=None)
-        code, rec, _ = self._run(g, usage_event("m", input_tokens=600,
-                                                output_tokens=400))
+        code, rec, _ = self._run(
+            g, usage_event("m", input_tokens=600, output_tokens=400)
+        )
         self.assertEqual(code, 0)
         g = Guard(max_tokens=1000, quiet=True, anomaly=None)
-        code, rec, _ = self._run(g, usage_event("m", input_tokens=600,
-                                                output_tokens=401))
+        code, rec, _ = self._run(
+            g, usage_event("m", input_tokens=600, output_tokens=401)
+        )
         self.assertEqual(code, BREACH_EXIT_CODE)
         self.assertIs(rec["breach_live"], True)
 
@@ -1030,8 +1237,9 @@ class TestTheCapComparisonsAreExact(unittest.TestCase):
     def test_a_re_emitted_block_is_one_spawn(self):
         # the same tool_use id twice (split events of one message) counts once
         g = Guard(max_spawns=1, quiet=True, anomaly=None)
-        code, rec, _ = self._run(g, usage_event("m", 10, 1, spawns=1),
-                                 usage_event("m", 10, 1, spawns=1))
+        code, rec, _ = self._run(
+            g, usage_event("m", 10, 1, spawns=1), usage_event("m", 10, 1, spawns=1)
+        )
         self.assertEqual(code, 0)
         self.assertEqual(rec["subagent_spawns"], 1)
 
@@ -1059,8 +1267,9 @@ SIGTERM_IGNORER = (
     "import os, signal, sys, time\n"
     "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
     "open(sys.argv[1], 'w', encoding='utf-8').write(str(os.getpid()))\n"
-    "print('{\"type\": \"system\", \"subtype\": \"init\"}', flush=True)\n"
-    "time.sleep(120)\n")
+    'print(\'{"type": "system", "subtype": "init"}\', flush=True)\n'
+    "time.sleep(120)\n"
+)
 
 SIGTERM_TIDIER = (
     "import os, signal, sys, time\n"
@@ -1069,7 +1278,8 @@ SIGTERM_TIDIER = (
     "    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, bye)\n"
     "open(sys.argv[1], 'w', encoding='utf-8').write(str(os.getpid()))\n"
-    "time.sleep(120)\n")
+    "time.sleep(120)\n"
+)
 
 
 @unittest.skipUnless(POSIX, "SIGTERM / SIGKILL semantics are POSIX")
@@ -1106,9 +1316,12 @@ class TestTheGraceThenSigkillLadder(unittest.TestCase):
     def test_kill_tree_escalates_for_a_sigterm_ignorer(self):
         tmp = _tmp()
         pidfile = os.path.join(tmp, "agent.pid")
-        proc = subprocess.Popen([PY, "-c", SIGTERM_IGNORER, pidfile],
-                                stdout=subprocess.PIPE, text=True,
-                                **proctree.popen_kwargs())
+        proc = subprocess.Popen(
+            [PY, "-c", SIGTERM_IGNORER, pidfile],
+            stdout=subprocess.PIPE,
+            text=True,
+            **proctree.popen_kwargs(),
+        )
         try:
             self.assertIn("init", proc.stdout.readline())  # handler is set
             proctree.kill_tree(proc, grace=0.3)

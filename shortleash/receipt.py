@@ -13,11 +13,24 @@ from . import __version__
 # Any argument whose NAME matches one of these (case-insensitive) gets its
 # VALUE replaced with *** in receipts. Matches --api-key, api_key=, -token,
 # --db-password value, etc.
-_SECRET_NAME_RE = re.compile(r"key|token|secret|password|passwd",
-                             re.IGNORECASE)
+_SECRET_NAME_RE = re.compile(r"key|token|secret|password|passwd", re.IGNORECASE)
 _FLAG_EQ_RE = re.compile(r"^(--?)([A-Za-z0-9_][A-Za-z0-9_-]*)=(.*)$")
 _BARE_EQ_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_-]*)=(.*)$")
 _FLAG_RE = re.compile(r"^(--?)([A-Za-z0-9_][A-Za-z0-9_-]*)$")
+
+# Header NAMES that carry a secret (x-api-key, Authorization, Cookie, ...).
+# A "Name: value" argument with such a name keeps the name and loses the value.
+_SECRET_HEADER_RE = re.compile(
+    r"key|token|secret|password|passwd|auth|cookie|credential|bearer|signature"
+    r"|session",
+    re.IGNORECASE,
+)
+_HEADER_ARG_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s*:\s*(\S.*)$", re.DOTALL)
+_HEADER_FLAG_RE = re.compile(r"^(-H|--header=|--proxy-header=)(.+)$", re.DOTALL)
+#: curl-style flags whose next argument is entirely a secret.
+_SECRET_VALUE_FLAGS = ("-b", "--cookie", "--oauth2-bearer")
+#: curl-style flags whose value is "user:password".
+_USERPASS_FLAGS = ("-u", "--user", "--proxy-user", "-U")
 
 #: Flags whose next argument is the prompt text (Claude Code: `-p`/`--print`
 #: is a flag and the prompt follows it in the usual `claude -p "..."`).
@@ -29,6 +42,19 @@ def _is_secret_name(name: str) -> bool:
     return _SECRET_NAME_RE.search(name) is not None
 
 
+def _redact_header(arg: str) -> str:
+    """``Name: value`` with a secret-bearing name -> ``Name: ***``."""
+    m = _HEADER_ARG_RE.match(arg)
+    if m and _SECRET_HEADER_RE.search(m.group(1)):
+        return f"{m.group(1)}: ***"
+    return arg
+
+
+def _redact_userpass(arg: str) -> str:
+    user, sep, _ = arg.partition(":")
+    return f"{user}:***" if sep else arg
+
+
 def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
     """Return argv with secret values replaced by ***.
 
@@ -36,6 +62,8 @@ def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
       --api-key sk-123   -> ["--api-key", "***"]   (flag + value pair)
       --api-key=sk-123   -> ["--api-key=***"]
       api_key=sk-123     -> ["api_key=***"]
+      -H "x-api-key: k"  -> ["-H", "x-api-key: ***"]   (secret-named headers,
+                            also Authorization/Cookie; curl -u user:***)
     Matching is substring on the argument name (e.g. "monkey" would also
     match — over-redaction is the safe direction).
 
@@ -47,10 +75,15 @@ def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
     out: list[str] = []
     redact_next = False
     prompt_next = False
+    userpass_next = False
     for a in argv:
         if redact_next:
             out.append("***")
             redact_next = False
+            continue
+        if userpass_next:
+            out.append(_redact_userpass(a))
+            userpass_next = False
             continue
         if prompt_next:
             prompt_next = False
@@ -62,22 +95,38 @@ def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
                 out.append(a)
                 prompt_next = True
                 continue
-            eq_flag = next((f for f in PROMPT_FLAGS if a.startswith(f + "=")),
-                           None)
+            eq_flag = next((f for f in PROMPT_FLAGS if a.startswith(f + "=")), None)
             if eq_flag:
                 out.append(f"{eq_flag}={REDACTED_PROMPT}")
                 continue
+        if a in _SECRET_VALUE_FLAGS:
+            out.append(a)
+            redact_next = True
+            continue
+        if a in _USERPASS_FLAGS:
+            out.append(a)
+            userpass_next = True
+            continue
+        m = re.match(r"^(--user|--proxy-user)=(.*)$", a, re.DOTALL)
+        if m:
+            out.append(f"{m.group(1)}={_redact_userpass(m.group(2))}")
+            continue
+        m = _HEADER_FLAG_RE.match(a)
+        if m:
+            out.append(m.group(1) + _redact_header(m.group(2)))
+            continue
+        if a != (h := _redact_header(a)):
+            out.append(h)
+            continue
         m = _FLAG_EQ_RE.match(a)
         if m:
             prefix, name, value = m.groups()
-            out.append(f"{prefix}{name}="
-                       + ("***" if _is_secret_name(name) else value))
+            out.append(f"{prefix}{name}=" + ("***" if _is_secret_name(name) else value))
             continue
         m = _BARE_EQ_RE.match(a)
         if m:
             name, value = m.groups()
-            out.append(f"{name}="
-                       + ("***" if _is_secret_name(name) else value))
+            out.append(f"{name}=" + ("***" if _is_secret_name(name) else value))
             continue
         m = _FLAG_RE.match(a)
         if m and _is_secret_name(m.group(2)):
@@ -138,8 +187,10 @@ def build_receipt(
     warnings = list(warnings or [])
     if cost_usd is not None and not math.isfinite(cost_usd):
         cost_usd = None
-        warnings.append("the cost was not a finite number (absurd usage was "
-                        "reported) and is shown as n/a")
+        warnings.append(
+            "the cost was not a finite number (absurd usage was "
+            "reported) and is shown as n/a"
+        )
     return {
         "tool": "shortleash",
         "version": __version__,
@@ -214,11 +265,12 @@ def no_telemetry_line(receipt: dict) -> str:
     enforced = receipt.get("enforced") or []
     missing = receipt.get("not_enforced") or []
     if "timeout" in enforced:
-        line = (f"{NO_TELEMETRY_MSG} — only the wall-clock/time limit "
-                f"was enforced")
+        line = f"{NO_TELEMETRY_MSG} — only the wall-clock/time limit was enforced"
     else:
-        line = (f"{NO_TELEMETRY_MSG} — no wall-clock/time limit was set "
-                f"either, so nothing was enforced")
+        line = (
+            f"{NO_TELEMETRY_MSG} — no wall-clock/time limit was set "
+            f"either, so nothing was enforced"
+        )
     if missing:
         line += f"; NOT enforced: {', '.join(missing)}"
     return line
@@ -233,9 +285,9 @@ def format_human(receipt: dict) -> str:
     elif receipt["cost_usd"] is None or not telemetry:
         cost_line = f"  cost:      n/a ({NO_TELEMETRY_MSG})"
     else:
-        cost_line = (f"  cost:      ${receipt['cost_usd']:.4f}"
-                     + (" (estimated)" if receipt["cost_estimated"]
-                        else " (reported)"))
+        cost_line = f"  cost:      ${receipt['cost_usd']:.4f}" + (
+            " (estimated)" if receipt["cost_estimated"] else " (reported)"
+        )
     lines = [
         "",
         "── shortleash receipt ──────────────────────",
@@ -248,9 +300,11 @@ def format_human(receipt: dict) -> str:
     ]
     pricing = receipt.get("pricing")
     if pricing and telemetry and receipt.get("cost_estimated", True):
-        lines.append(f"  pricing:   {pricing.get('source', 'table')} as of "
-                     f"{pricing.get('as_of', '?')} — verify against "
-                     f"provider pricing")
+        lines.append(
+            f"  pricing:   {pricing.get('source', 'table')} as of "
+            f"{pricing.get('as_of', '?')} — verify against "
+            f"provider pricing"
+        )
     if receipt["breached"]:
         # EXCEEDED, not STOPPED, when the breach was only found after the
         # run was over: nothing was stopped, and saying so would be a lie.
@@ -260,17 +314,18 @@ def format_human(receipt: dict) -> str:
             lines.append(f"  hint:      {receipt['hint']}")
     elif receipt.get("agent_error"):
         detail = receipt.get("agent_error_text") or "no detail"
-        lines.append(f"  FAILED:    the agent reported is_error "
-                     f"({detail})")
+        lines.append(f"  FAILED:    the agent reported is_error ({detail})")
     elif not telemetry:
         # Never print the green tick here: a cost cap cannot have held
         # when the child never reported any usage.
         lines.append(f"  WARNING:   {no_telemetry_line(receipt)}")
     elif receipt.get("not_enforced"):
         # Some of the caps asked for were checked against nothing.
-        lines.append(f"  WARNING:   NOT enforced: "
-                     f"{', '.join(receipt['not_enforced'])} (nothing to "
-                     f"check against)")
+        lines.append(
+            f"  WARNING:   NOT enforced: "
+            f"{', '.join(receipt['not_enforced'])} (nothing to "
+            f"check against)"
+        )
     else:
         lines.append("  finished within guardrails ✓")
     for w in receipt.get("warnings") or []:
@@ -278,13 +333,17 @@ def format_human(receipt: dict) -> str:
     baseline = receipt.get("baseline")
     anomaly = receipt.get("anomaly")
     if baseline:
-        lines.append(f"  baseline:  typical ${baseline['median_cost']:.4f} / "
-                     f"{baseline['median_tokens']:,} tokens "
-                     f"({baseline['runs']} past runs)")
+        lines.append(
+            f"  baseline:  typical ${baseline['median_cost']:.4f} / "
+            f"{baseline['median_tokens']:,} tokens "
+            f"({baseline['runs']} past runs)"
+        )
     elif anomaly and not anomaly.get("armed"):
-        lines.append(f"  anomaly:   not armed ({anomaly.get('runs', 0)} of "
-                     f"{anomaly.get('min_runs', '?')} runs) — nothing was "
-                     f"enforced by it")
+        lines.append(
+            f"  anomaly:   not armed ({anomaly.get('runs', 0)} of "
+            f"{anomaly.get('min_runs', '?')} runs) — nothing was "
+            f"enforced by it"
+        )
     lines.append("──────────────────────────────────────────────────")
     return "\n".join(lines)
 

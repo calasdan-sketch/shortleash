@@ -1,7 +1,5 @@
 """CLI-level tests: secrets redaction, clean errors, quick-start commands."""
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import contextlib
 import io
 import json
@@ -11,6 +9,8 @@ import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
 
 from shortleash import cli as cli_mod
 from shortleash import receipt as receipt_mod
@@ -38,8 +38,7 @@ def capture_stderr_fd():
     os.dup2(w, 2)
     os.close(w)
     saved_stream = sys.stderr
-    stream = open(os.dup(2), "w", encoding="utf-8", errors="replace",
-                  closefd=True)
+    stream = open(os.dup(2), "w", encoding="utf-8", errors="replace", closefd=True)
     chunks: list[bytes] = []
 
     def _drain() -> None:
@@ -67,35 +66,50 @@ def capture_stderr_fd():
 
 
 def _base_kwargs() -> dict:
-    return dict(started_at=1.0, ended_at=2.0, breached=False,
-                breach_reason=None, cost_usd=0.01, cost_estimated=True,
-                usage={"input": 10}, num_turns=1, spawns=0, exit_code=0,
-                model="m", session_id="s")
+    return dict(
+        started_at=1.0,
+        ended_at=2.0,
+        breached=False,
+        breach_reason=None,
+        cost_usd=0.01,
+        cost_estimated=True,
+        usage={"input": 10},
+        num_turns=1,
+        spawns=0,
+        exit_code=0,
+        model="m",
+        session_id="s",
+    )
 
 
 class TestRedactArgv(unittest.TestCase):
     def test_flag_value_pair(self):
         self.assertEqual(
             receipt_mod.redact_argv(["claude", "--api-key", "sk-secret123"]),
-            ["claude", "--api-key", "***"])
+            ["claude", "--api-key", "***"],
+        )
 
     def test_flag_equals(self):
         self.assertEqual(
             receipt_mod.redact_argv(["claude", "--api-key=sk-secret123"]),
-            ["claude", "--api-key=***"])
+            ["claude", "--api-key=***"],
+        )
 
     def test_env_style(self):
         self.assertEqual(
             receipt_mod.redact_argv(["claude", "api_key=sk-secret123"]),
-            ["claude", "api_key=***"])
+            ["claude", "api_key=***"],
+        )
 
     def test_case_insensitive_names(self):
         self.assertEqual(
             receipt_mod.redact_argv(["x", "--Auth-TOKEN", "abc"]),
-            ["x", "--Auth-TOKEN", "***"])
+            ["x", "--Auth-TOKEN", "***"],
+        )
         self.assertEqual(
             receipt_mod.redact_argv(["x", "DB_PASSWORD=hunter2"]),
-            ["x", "DB_PASSWORD=***"])
+            ["x", "DB_PASSWORD=***"],
+        )
 
     def test_non_secret_args_untouched(self):
         argv = ["claude", "-p", "do thing", "--budget", "2.00"]
@@ -108,9 +122,15 @@ class TestRedactArgv(unittest.TestCase):
 
     def test_receipt_never_contains_secret(self):
         rec = receipt_mod.build_receipt(
-            command=["claude", "--api-key", "sk-secret123",
-                     "--token=tok-abc", "passwd=hunter2"],
-            **_base_kwargs())
+            command=[
+                "claude",
+                "--api-key",
+                "sk-secret123",
+                "--token=tok-abc",
+                "passwd=hunter2",
+            ],
+            **_base_kwargs(),
+        )
         blob = json.dumps(rec)
         self.assertNotIn("sk-secret123", blob)
         self.assertNotIn("tok-abc", blob)
@@ -121,8 +141,7 @@ class TestRedactArgv(unittest.TestCase):
 
 class TestSecretsEndToEnd(unittest.TestCase):
     def test_secret_never_in_stderr_or_receipt(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json",
-                                         delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             receipt_path = f.name
         tmpdir = tempfile.mkdtemp()
         # The sim child will reject the unknown flag, but the guard still
@@ -133,16 +152,24 @@ class TestSecretsEndToEnd(unittest.TestCase):
         child = [PY, "-c", "pass", "--api-key", "sk-secret123"]
         with capture_stderr_fd() as chunks:
             cli_mod.main(
-                ["run", "--budget", "10", "--no-anomaly",
-                 "--history-path", os.path.join(tmpdir, "h.jsonl"),
-                 "--receipt", receipt_path, "--"] + child)
+                [
+                    "run",
+                    "--budget",
+                    "10",
+                    "--no-anomaly",
+                    "--history-path",
+                    os.path.join(tmpdir, "h.jsonl"),
+                    "--receipt",
+                    receipt_path,
+                    "--",
+                ]
+                + child
+            )
         stderr_text = b"".join(chunks).decode("utf-8", "replace")
-        self.assertNotIn("sk-secret123", stderr_text,
-                         "secret leaked into stderr")
+        self.assertNotIn("sk-secret123", stderr_text, "secret leaked into stderr")
         with open(receipt_path, encoding="utf-8") as f:
             blob = f.read()
-        self.assertNotIn("sk-secret123", blob,
-                         "secret leaked into receipt JSON")
+        self.assertNotIn("sk-secret123", blob, "secret leaked into receipt JSON")
         rec = json.loads(blob)
         self.assertIn("***", json.dumps(rec["command"]))
         os.unlink(receipt_path)
@@ -151,24 +178,31 @@ class TestSecretsEndToEnd(unittest.TestCase):
 class TestCleanErrors(unittest.TestCase):
     def test_nonexistent_command(self):
         with capture_stderr_fd() as chunks:
-            code = cli_mod.main(["run", "--no-anomaly", "--",
-                                 "no-such-binary-xyz-123"])
+            code = cli_mod.main(["run", "--no-anomaly", "--", "no-such-binary-xyz-123"])
         stderr_text = b"".join(chunks).decode("utf-8", "replace")
         self.assertEqual(code, 2)
         self.assertIn("not found", stderr_text)
         self.assertNotIn("Traceback", stderr_text)
 
     def test_malformed_pricing_json(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json",
-                                         delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             f.write("{not valid json")
             bad = f.name
         err = io.StringIO()
         try:
             with redirect_stderr(err):
-                code = cli_mod.main(["run", "--no-anomaly",
-                                     "--pricing", bad, "--",
-                                     PY, SIM, "--well-behaved"])
+                code = cli_mod.main(
+                    [
+                        "run",
+                        "--no-anomaly",
+                        "--pricing",
+                        bad,
+                        "--",
+                        PY,
+                        SIM,
+                        "--well-behaved",
+                    ]
+                )
         finally:
             os.unlink(bad)
         self.assertEqual(code, 2)
@@ -178,9 +212,18 @@ class TestCleanErrors(unittest.TestCase):
     def test_missing_pricing_file(self):
         err = io.StringIO()
         with redirect_stderr(err):
-            code = cli_mod.main(["run", "--no-anomaly",
-                                 "--pricing", "/nope/pricing.json", "--",
-                                 PY, SIM, "--well-behaved"])
+            code = cli_mod.main(
+                [
+                    "run",
+                    "--no-anomaly",
+                    "--pricing",
+                    "/nope/pricing.json",
+                    "--",
+                    PY,
+                    SIM,
+                    "--well-behaved",
+                ]
+            )
         self.assertEqual(code, 2)
         self.assertNotIn("Traceback", err.getvalue())
 
@@ -229,8 +272,8 @@ class TestQuickStartCommands(unittest.TestCase):
         for prov in ("all", "anthropic", "openai", "gemini", "deepseek"):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(
-                    cli_mod.main(["cache", "make", "-i", p,
-                                  "--provider", prov]), 0)
+                    cli_mod.main(["cache", "make", "-i", p, "--provider", prov]), 0
+                )
 
 
 if __name__ == "__main__":

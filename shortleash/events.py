@@ -43,8 +43,12 @@ import json
 SPAWN_TOOL_NAMES = frozenset({"Agent", "Task"})
 
 #: The only usage fields that are token counts to the leash.
-TOKEN_FIELDS = ("input_tokens", "output_tokens",
-                "cache_creation_input_tokens", "cache_read_input_tokens")
+TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
 
 #: At most this many field names of an unreadable block are kept (they go
 #: into a warning; never store a whole foreign blob).
@@ -130,15 +134,17 @@ def parse_line(line: str) -> dict | None:
             "num_turns": int(ev.get("num_turns") or 0),
             # The run's final totals, or None when the report has none (or
             # none the leash can read: see unreadable_usage).
-            "usage": (_usage_of({"usage": ev["usage"]})
-                      if isinstance(ev.get("usage"), dict)
-                      and unreadable_usage(ev["usage"]) is None else None),
+            "usage": (
+                _usage_of({"usage": ev["usage"]})
+                if isinstance(ev.get("usage"), dict)
+                and unreadable_usage(ev["usage"]) is None
+                else None
+            ),
             "usage_unreadable": unreadable_usage(ev.get("usage")),
             "session_id": ev.get("session_id") or "",
             # The error message when is_error is set ("Not logged in", ...).
             # Bounded: never store a whole final answer in the receipt.
-            "error_text": (str(text)[:200] if ev.get("is_error") and text
-                           else ""),
+            "error_text": (str(text)[:200] if ev.get("is_error") and text else ""),
         }
 
     return None

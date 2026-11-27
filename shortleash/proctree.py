@@ -77,9 +77,15 @@ def parent_death_kwargs() -> dict:
         return {}
     try:
         import ctypes
+
         prctl = ctypes.CDLL(None, use_errno=True).prctl
-        prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong,
-                          ctypes.c_ulong, ctypes.c_ulong]
+        prctl.argtypes = [
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
         prctl.restype = ctypes.c_int
         sigkill = int(signal.SIGKILL)
     except Exception:
@@ -108,7 +114,10 @@ def children_command(pid: int) -> list[str]:
     parent has exited — Windows keeps the dead parent's pid on the
     orphan's record)."""
     return [
-        "powershell", "-NoProfile", "-NonInteractive", "-Command",
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
         f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}'"
         " | Select-Object -ExpandProperty ProcessId",
     ]
@@ -116,9 +125,14 @@ def children_command(pid: int) -> list[str]:
 
 def _run_quiet(cmd: list[str]) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              timeout=_CMD_TIMEOUT)
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_CMD_TIMEOUT,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -159,8 +173,7 @@ def _signal_group(pgid: int, sig: int) -> bool:
         return False
 
 
-def _kill_tree_posix(proc: subprocess.Popen, grace: float,
-                     child_exited: bool) -> int:
+def _kill_tree_posix(proc: subprocess.Popen, grace: float, child_exited: bool) -> int:
     pgid = proc.pid  # start_new_session=True => pgid == pid
     if not _signal_group(pgid, signal.SIGTERM):
         return 0  # group already empty: nothing escaped
@@ -188,14 +201,23 @@ def _win_api():
     try:
         import ctypes
         from ctypes import wintypes
+
         k = ctypes.WinDLL("kernel32", use_last_error=True)
     except Exception:
         return None
 
     class IO_COUNTERS(ctypes.Structure):
-        _fields_ = [(n, ctypes.c_uint64) for n in (
-            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+        _fields_ = [
+            (n, ctypes.c_uint64)
+            for n in (
+                "ReadOperationCount",
+                "WriteOperationCount",
+                "OtherOperationCount",
+                "ReadTransferCount",
+                "WriteTransferCount",
+                "OtherTransferCount",
+            )
+        ]
 
     class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
         _fields_ = [
@@ -234,12 +256,20 @@ def _win_api():
 
     k.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
     k.CreateJobObjectW.restype = wintypes.HANDLE
-    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                          wintypes.LPVOID, wintypes.DWORD]
+    k.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
     k.SetInformationJobObject.restype = wintypes.BOOL
-    k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                            wintypes.LPVOID, wintypes.DWORD,
-                                            wintypes.LPDWORD]
+    k.QueryInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.LPDWORD,
+    ]
     k.QueryInformationJobObject.restype = wintypes.BOOL
     k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     k.AssignProcessToJobObject.restype = wintypes.BOOL
@@ -247,8 +277,12 @@ def _win_api():
     k.TerminateJobObject.restype = wintypes.BOOL
     k.CloseHandle.argtypes = [wintypes.HANDLE]
     k.CloseHandle.restype = wintypes.BOOL
-    return (k, ctypes, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)
+    return (
+        k,
+        ctypes,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    )
 
 
 class WindowsJob:
@@ -263,7 +297,7 @@ class WindowsJob:
         self._api = api
 
     @classmethod
-    def create(cls) -> "WindowsJob | None":
+    def create(cls) -> WindowsJob | None:
         if not is_windows():
             return None
         api = _win_api()
@@ -276,8 +310,12 @@ class WindowsJob:
                 return None
             info = EXT()
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            ok = k.SetInformationJobObject(h, _JobObjectExtendedLimitInformation,
-                                           ctypes.byref(info), ctypes.sizeof(info))
+            ok = k.SetInformationJobObject(
+                h,
+                _JobObjectExtendedLimitInformation,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
             if not ok:
                 k.CloseHandle(h)
                 return None
@@ -304,10 +342,13 @@ class WindowsJob:
         k, ctypes, _EXT, ACCT = self._api
         try:
             acct = ACCT()
-            ok = k.QueryInformationJobObject(self.handle,
-                                             _JobObjectBasicAccountingInformation,
-                                             ctypes.byref(acct),
-                                             ctypes.sizeof(acct), None)
+            ok = k.QueryInformationJobObject(
+                self.handle,
+                _JobObjectBasicAccountingInformation,
+                ctypes.byref(acct),
+                ctypes.sizeof(acct),
+                None,
+            )
             return int(acct.ActiveProcesses) if ok else None
         except Exception:
             return None
@@ -329,7 +370,7 @@ class WindowsJob:
                 pass
 
 
-def attach_job(proc: subprocess.Popen) -> "WindowsJob | None":
+def attach_job(proc: subprocess.Popen) -> WindowsJob | None:
     """Windows: create a job and assign ``proc`` to it. Returns the job,
     or None when not on Windows or when the job could not be set up (the
     caller then falls back to taskkill)."""
@@ -342,7 +383,7 @@ def attach_job(proc: subprocess.Popen) -> "WindowsJob | None":
     return job
 
 
-def close_job(job: "WindowsJob | None") -> None:
+def close_job(job: WindowsJob | None) -> None:
     if job is not None:
         job.close()
 
@@ -357,9 +398,12 @@ def _kill_tree_job(job: WindowsJob, child_exited: bool) -> int:
     return 1 if job.terminate() else 0
 
 
-def kill_tree(proc: subprocess.Popen, grace: float = 5.0,
-              child_exited: bool | None = None,
-              job: "WindowsJob | None" = None) -> int:
+def kill_tree(
+    proc: subprocess.Popen,
+    grace: float = 5.0,
+    child_exited: bool | None = None,
+    job: WindowsJob | None = None,
+) -> int:
     """Kill ``proc`` and every process it started.
 
     ``child_exited`` says whether the direct child is already gone (then

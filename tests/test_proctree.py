@@ -13,8 +13,6 @@ regression (panel round 3).
   return promptly and the grandchild must be dead.
 """
 
-import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
-
 import json
 import os
 import subprocess
@@ -26,8 +24,10 @@ import types
 import unittest
 from unittest import mock
 
+import _isolate  # noqa: F401  (isolate ~/.shortleash before importing)
+
 from shortleash import proctree
-from shortleash.guard import Guard, BREACH_EXIT_CODE
+from shortleash.guard import BREACH_EXIT_CODE, Guard
 
 PY = sys.executable
 
@@ -57,8 +57,9 @@ class TestWindowsStrategy(unittest.TestCase):
         self.assertNotIn("start_new_session", kw)
 
     def test_taskkill_command(self):
-        self.assertEqual(proctree.taskkill_command(4242),
-                         ["taskkill", "/T", "/F", "/PID", "4242"])
+        self.assertEqual(
+            proctree.taskkill_command(4242), ["taskkill", "/T", "/F", "/PID", "4242"]
+        )
 
     def test_kill_tree_live_child_uses_taskkill_tree(self):
         calls = []
@@ -68,11 +69,11 @@ class TestWindowsStrategy(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with mock.patch.object(proctree.subprocess, "run", fake_run):
-            n = proctree.kill_tree(_fake_popen(4242), grace=0.1,
-                                   child_exited=False)
+            n = proctree.kill_tree(_fake_popen(4242), grace=0.1, child_exited=False)
         self.assertEqual(n, 1)
-        self.assertEqual([c for c, _ in calls],
-                         [["taskkill", "/T", "/F", "/PID", "4242"]])
+        self.assertEqual(
+            [c for c, _ in calls], [["taskkill", "/T", "/F", "/PID", "4242"]]
+        )
         # every subprocess call carries a timeout (never hang on taskkill)
         self.assertTrue(all(kw.get("timeout") for _, kw in calls))
 
@@ -89,20 +90,26 @@ class TestWindowsStrategy(unittest.TestCase):
         with mock.patch.object(proctree.subprocess, "run", fake_run):
             n = proctree.kill_tree(_fake_popen(4242, returncode=0), grace=0.1)
         self.assertEqual(n, 2)
-        self.assertEqual(calls[0][:4],
-                         ["powershell", "-NoProfile", "-NonInteractive",
-                          "-Command"])
+        self.assertEqual(
+            calls[0][:4], ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+        )
         self.assertIn("ParentProcessId=4242", calls[0][4])
-        self.assertEqual(calls[1:], [["taskkill", "/T", "/F", "/PID", "501"],
-                                     ["taskkill", "/T", "/F", "/PID", "502"]])
+        self.assertEqual(
+            calls[1:],
+            [
+                ["taskkill", "/T", "/F", "/PID", "501"],
+                ["taskkill", "/T", "/F", "/PID", "502"],
+            ],
+        )
 
     def test_kill_tree_never_raises(self):
         def boom(cmd, **kw):
             raise OSError("taskkill missing")
 
         with mock.patch.object(proctree.subprocess, "run", boom):
-            self.assertEqual(proctree.kill_tree(_fake_popen(1), grace=0.1,
-                                                child_exited=False), 0)
+            self.assertEqual(
+                proctree.kill_tree(_fake_popen(1), grace=0.1, child_exited=False), 0
+            )
 
 
 @unittest.skipUnless(proctree.is_windows(), "real Job Object calls need Windows")
@@ -114,22 +121,26 @@ class TestWindowsJob(unittest.TestCase):
         self.assertIsNotNone(job, "CreateJobObjectW failed")
         try:
             proc = subprocess.Popen(
-                [PY, "-c",
-                 "import subprocess,sys,time;"
-                 "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
-                 "print(p.pid,flush=True);time.sleep(0.5)"],
-                stdout=subprocess.PIPE, text=True, **proctree.popen_kwargs())
+                [
+                    PY,
+                    "-c",
+                    "import subprocess,sys,time;"
+                    "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+                    "print(p.pid,flush=True);time.sleep(0.5)",
+                ],
+                stdout=subprocess.PIPE,
+                text=True,
+                **proctree.popen_kwargs(),
+            )
             self.assertTrue(job.assign(proc), "AssignProcessToJobObject failed")
             gpid = int(proc.stdout.readline().strip())
             proc.wait(timeout=20)  # the child exits; the grandchild lingers
             self.assertTrue(_pid_alive(gpid))
             self.assertGreaterEqual(job.active_processes() or 0, 1)
-            self.assertEqual(
-                proctree.kill_tree(proc, child_exited=True, job=job), 1)
+            self.assertEqual(proctree.kill_tree(proc, child_exited=True, job=job), 1)
             self.assertTrue(_wait_dead(gpid, 5), "grandchild survived the job")
             self.assertEqual(job.active_processes(), 0)
-            self.assertEqual(
-                proctree.kill_tree(proc, child_exited=True, job=job), 0)
+            self.assertEqual(proctree.kill_tree(proc, child_exited=True, job=job), 0)
         finally:
             job.close()
             try:
@@ -140,8 +151,9 @@ class TestWindowsJob(unittest.TestCase):
     def test_close_kills_whatever_is_left(self):
         job = proctree.WindowsJob.create()
         self.assertIsNotNone(job)
-        proc = subprocess.Popen([PY, "-c", "import time;time.sleep(60)"],
-                                **proctree.popen_kwargs())
+        proc = subprocess.Popen(
+            [PY, "-c", "import time;time.sleep(60)"], **proctree.popen_kwargs()
+        )
         try:
             self.assertTrue(job.assign(proc))
             job.close()
@@ -150,8 +162,9 @@ class TestWindowsJob(unittest.TestCase):
             _kill_pid(proc.pid)
 
     def test_attach_job_round_trip(self):
-        proc = subprocess.Popen([PY, "-c", "import time;time.sleep(60)"],
-                                **proctree.popen_kwargs())
+        proc = subprocess.Popen(
+            [PY, "-c", "import time;time.sleep(60)"], **proctree.popen_kwargs()
+        )
         try:
             job = proctree.attach_job(proc)
             self.assertIsNotNone(job)
@@ -179,11 +192,12 @@ class TestNoJobOffWindows(unittest.TestCase):
 
 class TestPosixStrategy(unittest.TestCase):
     def test_popen_kwargs_new_session(self):
-        with mock.patch.object(sys, "platform", "linux"), \
-                mock.patch.object(os, "name", "posix"):
+        with (
+            mock.patch.object(sys, "platform", "linux"),
+            mock.patch.object(os, "name", "posix"),
+        ):
             self.assertFalse(proctree.is_windows())
-            self.assertEqual(proctree.popen_kwargs(),
-                             {"start_new_session": True})
+            self.assertEqual(proctree.popen_kwargs(), {"start_new_session": True})
 
 
 # ---------------------------------------------------------------------
@@ -214,8 +228,12 @@ LINGERING_CHILD = (
 
 def _pid_alive(pid: int) -> bool:
     if proctree.is_windows():
-        p = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                           capture_output=True, text=True, timeout=30)
+        p = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         return str(pid) in p.stdout
     try:
         os.kill(pid, 0)
@@ -238,10 +256,12 @@ def _wait_dead(pid: int, seconds: float) -> bool:
 def _kill_pid(pid: int) -> None:
     try:
         if proctree.is_windows():
-            subprocess.run(proctree.taskkill_command(pid), capture_output=True,
-                           timeout=30)
+            subprocess.run(
+                proctree.taskkill_command(pid), capture_output=True, timeout=30
+            )
         else:
             import signal
+
             os.kill(pid, signal.SIGKILL)
     except Exception:
         pass
@@ -274,8 +294,10 @@ class TestEscapedGrandchild(unittest.TestCase):
             if gpid:
                 _kill_pid(gpid)
             t.join(10)
-            self.fail(f"leash did not return within {bound}s "
-                      f"(escaped grandchild held the output pipe open)")
+            self.fail(
+                f"leash did not return within {bound}s "
+                f"(escaped grandchild held the output pipe open)"
+            )
         return result["code"], elapsed, gpid
 
     def test_child_exits_but_grandchild_holds_pipe(self):
@@ -285,13 +307,15 @@ class TestEscapedGrandchild(unittest.TestCase):
             self.assertIsNotNone(gpid, "child never reported its grandchild pid")
             self.assertLess(elapsed, 15, "leash took too long to return")
             self.assertEqual(code, 0)  # the child itself exited cleanly
-            self.assertTrue(_wait_dead(gpid, 5),
-                            "grandchild survived: tree was not killed")
+            self.assertTrue(
+                _wait_dead(gpid, 5), "grandchild survived: tree was not killed"
+            )
             self.assertTrue(g.escaped)
             with open(g.receipt_path, encoding="utf-8") as f:
                 rec = json.load(f)
-            self.assertTrue(any("child process" in w for w in rec["warnings"]),
-                            rec["warnings"])
+            self.assertTrue(
+                any("child process" in w for w in rec["warnings"]), rec["warnings"]
+            )
         finally:
             if gpid:
                 _kill_pid(gpid)
@@ -303,8 +327,7 @@ class TestEscapedGrandchild(unittest.TestCase):
             self.assertEqual(code, BREACH_EXIT_CODE)
             self.assertIn("time limit", g.breach_reason or "")
             self.assertIsNotNone(gpid)
-            self.assertTrue(_wait_dead(gpid, 5),
-                            "grandchild survived the timeout kill")
+            self.assertTrue(_wait_dead(gpid, 5), "grandchild survived the timeout kill")
             self.assertLess(elapsed, 15)
         finally:
             if gpid:

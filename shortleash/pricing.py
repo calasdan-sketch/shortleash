@@ -63,20 +63,21 @@ _META_KEYS = {"as_of"}
 @dataclasses.dataclass
 class PricingTable:
     """Rates plus where they came from, so receipts can say so."""
-    rates: dict                      # model substring -> (in, out) per 1M
-    as_of: str = PRICING_AS_OF       # ISO date the numbers were written
+
+    rates: dict  # model substring -> (in, out) per 1M
+    as_of: str = PRICING_AS_OF  # ISO date the numbers were written
     source: str = "built-in fallback table"
     # The entries that came from the user's file (a subset of ``rates``):
     # they are tried before the built-in ones.
     overrides: dict = dataclasses.field(default_factory=dict)
 
     def describe(self) -> str:
-        return (f"{self.source} as of {self.as_of} "
-                f"— verify against provider pricing")
+        return f"{self.source} as of {self.as_of} — verify against provider pricing"
 
 
-def _parse_rates(data: dict, pricing: dict, where: str,
-                 overrides: dict | None = None) -> str | None:
+def _parse_rates(
+    data: dict, pricing: dict, where: str, overrides: dict | None = None
+) -> str | None:
     """Merge model -> [in, out] pairs from a JSON object into pricing.
 
     Returns the file's as_of string (or None). Raises ValueError with
@@ -94,28 +95,34 @@ def _parse_rates(data: dict, pricing: dict, where: str,
             if key == "as_of":
                 as_of = str(v)
             continue
-        if (not isinstance(v, (list, tuple)) or len(v) != 2
-                or isinstance(v[0], (bool, str)) or isinstance(v[1], (bool, str))):
+        if (
+            not isinstance(v, (list, tuple))
+            or len(v) != 2
+            or isinstance(v[0], (bool, str))
+            or isinstance(v[1], (bool, str))
+        ):
             raise ValueError(
-                f"{where}: {k!r} must be [input_per_1M, output_per_1M], got {v!r}")
+                f"{where}: {k!r} must be [input_per_1M, output_per_1M], got {v!r}"
+            )
         if not key.strip():
-            raise ValueError(f"{where}: a model key must not be empty "
-                             f"(it would match every model)")
+            raise ValueError(
+                f"{where}: a model key must not be empty (it would match every model)"
+            )
         try:
             rate = (float(v[0]), float(v[1]))
         except (TypeError, ValueError, OverflowError):
             rate = (math.nan, math.nan)
         if not all(math.isfinite(x) and x >= 0 for x in rate):
             raise ValueError(
-                f"{where}: {k!r} rates must be finite numbers >= 0, got {v!r}")
+                f"{where}: {k!r} rates must be finite numbers >= 0, got {v!r}"
+            )
         pricing[key] = rate
         if overrides is not None:
             overrides[key] = rate
     return as_of
 
 
-def load_table(path: str | None = None,
-               environ: dict | None = None) -> PricingTable:
+def load_table(path: str | None = None, environ: dict | None = None) -> PricingTable:
     """Resolve the pricing table: --pricing path, else $SHORTLEASH_PRICING,
     else the built-in fallback. Raises OSError/ValueError on a bad file."""
     env = os.environ if environ is None else environ
@@ -133,8 +140,12 @@ def load_table(path: str | None = None,
     overrides: dict = {}
     as_of = _parse_rates(data, rates, source_path, overrides)
     label = source_path if path else f"{source_path} (${PRICING_ENV})"
-    return PricingTable(rates=rates, as_of=as_of or "unknown (no as_of in file)",
-                        source=label, overrides=overrides)
+    return PricingTable(
+        rates=rates,
+        as_of=as_of or "unknown (no as_of in file)",
+        source=label,
+        overrides=overrides,
+    )
 
 
 def _rates_of(pricing) -> dict:
@@ -146,8 +157,7 @@ def _rates_of(pricing) -> dict:
 def _longest_key(model: str, table: dict) -> str | None:
     best = None
     for key in table:
-        if key != "default" and key in model and (
-                best is None or len(key) > len(best)):
+        if key != "default" and key in model and (best is None or len(key) > len(best)):
             best = key
     return best
 
