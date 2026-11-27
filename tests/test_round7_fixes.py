@@ -811,8 +811,8 @@ class TestTheFleetExampleAndTtl(unittest.TestCase):
         readme = _readme()
         start = readme.index("shortleash run --fleet")
         example = readme[start:readme.index("```", start)]
-        self.assertIn("held by dan", example)
-        self.assertIn("--fleet-owner dan", example)
+        self.assertIn("held by alice", example)
+        self.assertIn("--fleet-owner alice", example)
         self.assertIn("held by ?", readme)         # and the default is said
 
     def test_ttl_outside_its_range_is_refused_before_anything_runs(self):

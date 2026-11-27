@@ -215,11 +215,11 @@ claim** on paths for the run — a lockfile for agents, merged from the
 retired claimlock:
 
 ```bash
-shortleash run --fleet --fleet-owner dan --budget 3 -- \
+shortleash run --fleet --fleet-owner alice --budget 3 -- \
   claude -p "refactor the api layer"
-# [shortleash] fleet claim ce63a732a87b: /home/dan/project
+# [shortleash] fleet claim ce63a732a87b: /home/alice/project
 shortleash fleet list
-# ce63a732a87b  /home/dan/project  held by dan  (1791s left)  — shortleash run: claude
+# ce63a732a87b  /home/alice/project  held by alice  (1791s left)  — shortleash run: claude
 ```
 
 - Default claim: the current directory; override with
@@ -228,7 +228,7 @@ shortleash fleet list
   overlapping path, you get a loud stderr warning and the run proceeds
   anyway — a lock must never be a deadlock.
 - Released automatically on exit (normal, Ctrl-C/SIGTERM, or crash via the
-  TTL backstop). Tune with `--fleet-owner dan` and `--fleet-ttl 3600`.
+  TTL backstop). Tune with `--fleet-owner alice` and `--fleet-ttl 3600`.
 - `--fleet-owner` is the label `fleet list` shows after `held by`; without
   it the claim reads `held by ?`. `--fleet-ttl` is in seconds, from 1 to 86400
   (default 1800): a value outside that range is a usage error (exit `2`,
