@@ -21,6 +21,28 @@ shortleash run --budget 2.00 -- <command>
 python3 -m shortleash run --budget 2.00 -- <command>
 ```
 
+## Try it in 10 seconds (no agent, no API key, no cost)
+
+```bash
+shortleash demo     # a made-up agent runs up a bill; the leash kills it at $0.50
+shortleash check    # is claude on PATH, is the state folder writable, how old are the prices
+```
+
+`demo` shows the receipt of the killed run and exits `0` when the stop worked.
+Nothing is written to your history.
+
+## What it is, and what it is not
+
+- It **wraps a process** and kills its whole tree. It is not a hook inside
+  Claude Code and not a network proxy, so it needs no settings change and
+  cannot be switched off by the agent it guards.
+- It needs the agent to **stream usage**. Claude Code `-p` does; the others on
+  other tools in this space work differently (hooks that veto the next tool
+  call, session-log watchers, local proxies). Pick by what you need.
+- Cost mid-run is an **estimate** from a built-in price table that you must
+  verify (`shortleash check` tells you how old it is).
+- Only Claude Code `-p` is a supported agent today.
+
 Works on Linux, macOS and Windows 11 (Python 3.10+). On Windows, `claude`
 is found through `PATHEXT` (the npm `claude.cmd` shim — see *Windows*
 below), and console output never dies on a cp1252 code page — unencodable
@@ -517,7 +539,7 @@ returns and kills the whole tree, sends the leash itself Ctrl-C and SIGTERM
 at a temp dir). The Windows shim resolution and the cmd.exe refusal list
 are unit-tested with a fake shim directory on every platform.
 
-## Scope / limits (v0.1.3)
+## Scope / limits (v0.1.4)
 
 - Claude Code `-p` (non-interactive) is the supported path. Interactive
   sessions and other agents (Codex, Cursor) are on the roadmap — the
@@ -554,7 +576,7 @@ are unit-tested with a fake shim directory on every platform.
   covered by tests that run on Windows too (the suite passed there on Python
   3.11 for 0.1.2), but they were developed on Linux: no file written by a real
   PowerShell 5 was read.
-- **What 0.1.3 was run on:** Linux only, Python 3.10 to 3.14 (and pytest on
+- **What 0.1.4 was run on:** Linux only, Python 3.10 to 3.14 (and pytest on
   3.11). Not on Windows or macOS, and not against a real `claude`. Agent names
   in other letter cases are tested by name (and with a script really called
   `Claude` on POSIX), a Python without `sqlite3` is simulated, and the

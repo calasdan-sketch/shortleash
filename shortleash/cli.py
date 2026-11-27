@@ -22,10 +22,34 @@ import sys
 from . import cacheopt
 from . import fleet as fleet_mod
 from . import guard as guard_mod
+import codecs
+import datetime
+import shutil
+import tempfile
+
+from . import paths
 from . import pricing
 from . import __version__
 
 DEFAULT_ANOMALY = 3.0
+
+
+CONSOLE_ERRORS = "shortleash_ascii"
+_ASCII_MAP = {"─": "-", "—": "-", "–": "-", "✓": "v",
+              "‘": "'", "’": "'", "“": '"', "”": '"'}
+
+
+def _console_fallback(exc):
+    """A console that cannot show a character gets a plain ASCII look-alike
+    (or ?), not the \u2500 escapes Python's stderr prints by default."""
+    if not isinstance(exc, UnicodeEncodeError):
+        raise exc
+    bad = exc.object[exc.start:exc.end]
+    return "".join(_ASCII_MAP.get(c, "?") for c in bad), exc.end
+
+
+def _register_console_fallback() -> None:
+    codecs.register_error(CONSOLE_ERRORS, _console_fallback)
 
 
 def _harden_streams() -> None:
@@ -38,11 +62,16 @@ def _harden_streams() -> None:
         # Both handlers raise UnicodeEncodeError on a character the code
         # page lacks: "strict" (the default) and "surrogateescape" (what a
         # piped stdout reports on Windows 11 / Python 3.11, with cp1252).
+        # backslashreplace is stderr's own default (a user's explicit choice
+        # on stdout is left alone): on stderr it would print ─ for the
+        # receipt's rule line.
+        lenient = ("backslashreplace",) if stream is sys.stderr else ()
         if reconfigure is None or getattr(stream, "errors", None) not in (
-                "strict", "surrogateescape"):
+                "strict", "surrogateescape") + lenient:
             continue
         try:
-            reconfigure(errors="replace")
+            _register_console_fallback()
+            reconfigure(errors=CONSOLE_ERRORS)
         except (OSError, ValueError):
             pass
 
@@ -157,6 +186,10 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_run_parser(sub)
     _add_fleet_parser(sub)
     _add_cache_parser(sub)
+    sub.add_parser("demo", help="See the leash stop a fake runaway agent "
+                   "(no agent, no API, no cost).")
+    sub.add_parser("check", help="Check this machine: Python, claude on "
+                   "PATH, state folder, how old the price table is.")
     return p
 
 
@@ -179,6 +212,78 @@ def _maybe_inject_stream_json(argv: list[str]) -> list[str]:
     if prog == "claude" and not _has_flag(argv, "--output-format"):
         return argv + ["--output-format", "stream-json", "--verbose"]
     return argv
+
+
+def _cmd_demo(args) -> int:
+    """Run a fake runaway agent under a $0.50 cap so the first run shows the
+    product working. Nothing is spent and nothing is written to history."""
+    sys.stderr.write(
+        "[shortleash demo] A made-up agent (no real agent, no API, no cost) "
+        "keeps getting\n  more expensive. ShortLeash is told: stop at $0.50.\n\n")
+    tmp = tempfile.mkdtemp(prefix="shortleash-demo-")
+    try:
+        rc = main(["run", "--budget", "0.50", "--no-anomaly", "--history-path",
+                   os.path.join(tmp, "h.jsonl"), "--", sys.executable, "-m",
+                   "shortleash._demo_agent"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if rc == 124:
+        sys.stderr.write(
+            "\n[shortleash demo] That is the product: the run was killed at "
+            "the cap, not\n  warned about. Use it on a real agent:\n"
+            "    shortleash run --budget 2.00 -- claude -p \"your task\"\n")
+        return 0
+    sys.stderr.write(f"\n[shortleash demo] expected the budget stop (exit 124), "
+                     f"got exit {rc}.\n")
+    return rc or 1
+
+
+#: Built-in prices older than this are flagged by `shortleash check`.
+STALE_PRICE_DAYS = 120
+
+
+def _price_age_days(as_of: str):
+    try:
+        d = datetime.date.fromisoformat(as_of)
+    except ValueError:
+        return None
+    return (datetime.date.today() - d).days
+
+
+def _prices_stale(as_of: str) -> bool:
+    age = _price_age_days(as_of)
+    return age is not None and age > STALE_PRICE_DAYS
+
+
+def _cmd_check(args) -> int:
+    problems = 0
+    print(f"python         : {sys.version.split()[0]} "
+          f"({'ok' if sys.version_info >= (3, 10) else 'needs 3.10+'})")
+    if sys.version_info < (3, 10):
+        problems += 1
+    claude = shutil.which("claude")
+    print("claude         : " + (claude or "not found on PATH (fine unless "
+                                 "you guard claude)"))
+    state = paths.state_dir()
+    try:
+        os.makedirs(state, exist_ok=True)
+        probe = os.path.join(state, ".write-test")
+        with open(probe, "w") as f:
+            f.write("x")
+        os.unlink(probe)
+        print(f"state folder   : {state} (writable)")
+    except OSError as e:
+        print(f"state folder   : {state} - cannot write: {e}")
+        problems += 1
+    age = _price_age_days(pricing.PRICING_AS_OF)
+    note = ("age unknown" if age is None else f"{age} days old")
+    if _prices_stale(pricing.PRICING_AS_OF):
+        note += (" - OLD: check the provider price list and pass "
+                 "--pricing FILE")
+    print(f"price table    : built-in, as of {pricing.PRICING_AS_OF} ({note})")
+    print("\nAll good." if not problems else
+          f"\n{problems} problem(s) found.")
+    return 1 if problems else 0
 
 
 def _cmd_cache(args) -> int:
@@ -340,6 +445,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if args.cmd == "demo":
+        return _print_command(_cmd_demo, args)
+    if args.cmd == "check":
+        return _print_command(_cmd_check, args)
     if args.cmd == "cache":
         return _print_command(_cmd_cache, args)
     if args.cmd == "fleet":
