@@ -10,7 +10,7 @@ description = "Circuit breaker for AI coding-agent runs: wraps a command, enforc
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-authors = [{ name = "Calas Automations Inc.", email = "calasdan-sketch@users.noreply.github.com" }]
+authors = [{ name = "Calas Automations Inc.", email = "office@calasautomations.com" }]
 license-files = ["LICENSE"]
 keywords = ["claude-code", "agents", "budget", "circuit-breaker", "guardrails", "subprocess", "cost-control", "llm", "token-budget"]
 classifiers = [
