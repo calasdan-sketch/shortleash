@@ -161,8 +161,9 @@ falls back to `python -I -m shortleash` with the absolute interpreter, and
 tells you, because that form only works while this Python can still import
 shortleash. The cap comes from `$SHORTLEASH_MAX_SPAWNS`, then `.shortleash.toml`
 (`[hook]` first) or what `install --max-spawns` saved, whichever is
-lower: a project file can tighten the installed limit, never raise it (the
-agent itself can write that file).
+lower: the environment variable and a project file can tighten the installed
+limit, never raise it (the agent itself can write that file, and a project's
+`.claude/settings.json` can set the variable).
 
 What hook mode **cannot** do:
 
@@ -224,9 +225,11 @@ shortleash hook install --no-loop-guard               # off again (matcher back 
   `loop_mode`, `velocity_usd_per_min`), then what `install` saved. Nothing set =
   the guard is off. **A project file is not trusted to make the guard refuse
   early:** a cloned repository's `.shortleash.toml` with `loop_deny` below 12 is
-  ignored (an environment variable or the install can set a lower number). It
-  can still turn the guard on and make it warn, or set `loop_warn = 1` to make
-  every call carry a warning (a nuisance, not a block).
+  ignored (an environment variable or the install can set a lower number). Nor
+  can it loosen what `install` saved: a higher `loop_warn`, `loop_deny` or
+  `velocity_usd_per_min`, or a shorter `loop_window`, than the saved one is
+  dropped. It can still turn the guard on and make it warn, or set
+  `loop_warn = 1` to make every call carry a warning (a nuisance, not a block).
 - **Spend velocity** (off unless a limit is set): the hook reads the last
   megabyte of the session transcript (`transcript_path`), prices the assistant
   messages of the last five minutes with shortleash's price table and warns

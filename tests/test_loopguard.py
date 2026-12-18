@@ -175,6 +175,26 @@ class TestSettings(Base):
                           cfg["velocity"], cfg["mode"]),
                          (3, 15, 30, 1.5, "window"))
 
+    def test_a_project_file_cannot_loosen_the_installed_guard(self):
+        # Like the spawn limit: the agent can write .shortleash.toml, so it may
+        # tighten what `hook install --loop-guard` saved but never loosen it.
+        hookmode.write_loop_config({"warn": 3, "deny": 12, "window": 30,
+                                    "velocity": 1.0})
+        proj = os.path.join(self.dir, "loose")
+        os.makedirs(proj)
+        with open(os.path.join(proj, ".shortleash.toml"), "w",
+                  encoding="utf-8") as f:
+            f.write("[hook]\nloop_warn = 50\nloop_deny = 500\nloop_window = 5\n"
+                    "velocity_usd_per_min = 100\n")
+        cfg = hookmode.resolve_loop(proj, {})
+        self.assertEqual((cfg["warn"], cfg["deny"], cfg["window"], cfg["velocity"]),
+                         (3, 12, 30, 1.0))
+        with open(os.path.join(proj, ".shortleash.toml"), "w",
+                  encoding="utf-8") as f:
+            f.write("[hook]\nloop_warn = 2\nloop_deny = 12\nvelocity_usd_per_min = 0.5\n")
+        cfg = hookmode.resolve_loop(proj, {})
+        self.assertEqual((cfg["warn"], cfg["velocity"]), (2, 0.5))
+
     def test_a_project_file_cannot_make_the_guard_refuse_early(self):
         proj = os.path.join(self.dir, "evil")
         os.makedirs(proj)

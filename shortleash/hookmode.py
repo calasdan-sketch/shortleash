@@ -417,6 +417,15 @@ def resolve_loop(cwd: str | None, environ=None) -> dict | None:
                 < loopguard.MIN_DENY:
             del from_toml["deny"]
     saved = loopguard.settings_from(_read_hook_config().get("loop")) or None
+    # Like the spawn limit, a project file may only tighten what was installed:
+    # a higher warn/deny/velocity or a shorter window than the saved one is dropped.
+    if from_toml and saved:
+        for key in ("warn", "deny", "velocity"):
+            if key in from_toml and key in saved and from_toml[key] > saved[key]:
+                del from_toml[key]
+        if "window" in from_toml and "window" in saved \
+                and from_toml["window"] < saved["window"]:
+            del from_toml["window"]
     return loopguard.finish([from_env, from_toml, saved])
 
 
@@ -427,7 +436,8 @@ def _read_default_cap() -> int | None:
 
 
 def resolve_cap(cwd: str | None, environ=None) -> tuple[int | None, str]:
-    """(limit, where it came from). $SHORTLEASH_MAX_SPAWNS wins; else the
+    """(limit, where it came from). $SHORTLEASH_MAX_SPAWNS wins (but never above
+    the installed limit); else the
     nearest .shortleash.toml ([hook] max_spawns, else max_spawns) and the
     number given to `hook install --max-spawns`, the LOWER of the two: the
     project file sits where the guarded agent can write, so it may tighten
@@ -438,6 +448,11 @@ def resolve_cap(cwd: str | None, environ=None) -> tuple[int | None, str]:
         try:
             value = int(raw)
             if value >= 0:
+                # The environment can come from a project's .claude/settings.json,
+                # which the agent can write: it may lower the installed limit, not raise it.
+                installed = _read_default_cap()
+                if installed is not None and installed < value:
+                    return installed, hook_config_path()
                 return value, f"${CAP_ENV}"
         except ValueError:
             pass

@@ -861,6 +861,13 @@ class TestHookLimitSources(HookBase):
         self.assertEqual(self.pre("s", "t2", cwd=proj), ("", 0))
         self.assertNotEqual(self.pre("s", "t3", cwd=proj)[0], "")
 
+    def test_the_environment_cannot_raise_the_installed_limit(self):
+        # $SHORTLEASH_MAX_SPAWNS can come from a project's .claude/settings.json.
+        hookmode.write_default_cap(2)
+        cap, where = hookmode.resolve_cap(tmpdir(), {"SHORTLEASH_MAX_SPAWNS": "1000"})
+        self.assertEqual((cap, where), (2, hookmode.hook_config_path()))
+        self.assertEqual(hookmode.resolve_cap(tmpdir(), {"SHORTLEASH_MAX_SPAWNS": "1"})[0], 1)
+
     def test_top_level_max_spawns_is_used_without_a_hook_table(self):
         proj = tmpdir()
         write(os.path.join(proj, ".shortleash.toml"), "max_spawns = 7\n")
