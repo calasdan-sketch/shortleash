@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import stat
 from datetime import datetime, timezone
 
 from . import __version__
@@ -13,24 +14,46 @@ from . import __version__
 # Any argument whose NAME matches one of these (case-insensitive) gets its
 # VALUE replaced with *** in receipts. Matches --api-key, api_key=, -token,
 # --db-password value, etc.
-_SECRET_NAME_RE = re.compile(r"key|token|secret|password|passwd", re.IGNORECASE)
+# "auth" counts only as a whole word part (--auth, auth_header, x-auth-key,
+# oauth, authorization, authentication): "--author" is not a secret.
+_SECRET_NAME_RE = re.compile(
+    r"key|token|secret|password|passwd|bearer|credential|cookie"
+    r"|(?<![A-Za-z])o?auth(?:orization|entication)?(?![A-Za-z])",
+    re.IGNORECASE)
+#: Flags whose next argument is entirely a secret: credentials although the
+#: name does not say so (curl -u user:pass, --proxy-user, -b cookie).
+_SECRET_VALUE_FLAGS = {"-u", "--user", "--proxy-user", "-U", "-b",
+                       "--oauth2-bearer"}
+#: Flags whose value is an HTTP header line ("Authorization: Bearer ...").
+_HEADER_FLAGS = {"-H", "--header", "--proxy-header"}
+#: Header NAMES that carry a secret (x-api-key, Authorization, Cookie,
+#: X-Signature, X-Session-Id, ...). In a header the name keeps, the value goes.
+_SECRET_HEADER_RE = re.compile(
+    r"key|token|secret|password|passwd|cookie|credential|bearer"
+    r"|signature|session|(?<![A-Za-z])o?auth(?:orization|entication)?(?![A-Za-z])",
+    re.IGNORECASE)
+#: Secret-looking tokens inside ANY argument, wherever they appear:
+#: sk-... API keys, Bearer/Basic credentials, GitHub / Slack / AWS tokens.
+_SECRET_VALUE_RE = re.compile(
+    r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{8,}"
+    r"|(?<![A-Za-z0-9])(?i:bearer)\s+[A-Za-z0-9._~+/=\-]{8,}"
+    r"|(?<![A-Za-z0-9])(?i:basic)\s+(?=[A-Za-z0-9+/]*[A-Z0-9+/=])"
+    r"[A-Za-z0-9._~+/=\-]{8,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}")
+#: user:password@ inside a URL (https://user:pass@host/x).
+_URL_USERINFO_RE = re.compile(r"(?<=://)[^/\s:@]*:[^/\s@]*@")
+#: A short flag with its value glued on: curl -uuser:pass.
+_GLUED_USER_RE = re.compile(r"^(-[uU])(?!-)(.+:.*)$")
+#: A header glued to its short flag: curl -H"X-Api-Key: k".
+_GLUED_HEADER_RE = re.compile(r"^(-H)(?!-)(.+)$", re.DOTALL)
+#: A bare `Name: value` argument (a header written without -H).
+_HEADER_ARG_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s*:(?!//)\s*(\S.*)$",
+                            re.DOTALL)
+_COLON_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_-]*):(?!//)(.+)$", re.DOTALL)
 _FLAG_EQ_RE = re.compile(r"^(--?)([A-Za-z0-9_][A-Za-z0-9_-]*)=(.*)$")
 _BARE_EQ_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_-]*)=(.*)$")
 _FLAG_RE = re.compile(r"^(--?)([A-Za-z0-9_][A-Za-z0-9_-]*)$")
-
-# Header NAMES that carry a secret (x-api-key, Authorization, Cookie, ...).
-# A "Name: value" argument with such a name keeps the name and loses the value.
-_SECRET_HEADER_RE = re.compile(
-    r"key|token|secret|password|passwd|auth|cookie|credential|bearer|signature"
-    r"|session",
-    re.IGNORECASE,
-)
-_HEADER_ARG_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s*:\s*(\S.*)$", re.DOTALL)
-_HEADER_FLAG_RE = re.compile(r"^(-H|--header=|--proxy-header=)(.+)$", re.DOTALL)
-#: curl-style flags whose next argument is entirely a secret.
-_SECRET_VALUE_FLAGS = ("-b", "--cookie", "--oauth2-bearer")
-#: curl-style flags whose value is "user:password".
-_USERPASS_FLAGS = ("-u", "--user", "--proxy-user", "-U")
 
 #: Flags whose next argument is the prompt text (Claude Code: `-p`/`--print`
 #: is a flag and the prompt follows it in the usual `claude -p "..."`).
@@ -42,28 +65,32 @@ def _is_secret_name(name: str) -> bool:
     return _SECRET_NAME_RE.search(name) is not None
 
 
-def _redact_header(arg: str) -> str:
-    """``Name: value`` with a secret-bearing name -> ``Name: ***``."""
-    m = _HEADER_ARG_RE.match(arg)
-    if m and _SECRET_HEADER_RE.search(m.group(1)):
-        return f"{m.group(1)}: ***"
-    return arg
+def _redact_header(text: str) -> str:
+    """`Authorization: Bearer x` -> `Authorization: ***` (name kept)."""
+    name, sep, _rest = text.partition(":")
+    if sep and (_is_secret_name(name) or _SECRET_HEADER_RE.search(name)):
+        return f"{name.rstrip()}: ***"
+    return text
 
 
-def _redact_userpass(arg: str) -> str:
-    user, sep, _ = arg.partition(":")
-    return f"{user}:***" if sep else arg
+def _scrub(arg: str) -> str:
+    return _URL_USERINFO_RE.sub("***@", _SECRET_VALUE_RE.sub("***", arg))
 
 
 def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
+    return [_scrub(a) for a in _redact_argv(argv, redact_prompt)]
+
+
+def _redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
     """Return argv with secret values replaced by ***.
 
-    Never mutate the original. Handles three shapes:
+    Never mutate the original. Handles these shapes:
       --api-key sk-123   -> ["--api-key", "***"]   (flag + value pair)
       --api-key=sk-123   -> ["--api-key=***"]
       api_key=sk-123     -> ["api_key=***"]
-      -H "x-api-key: k"  -> ["-H", "x-api-key: ***"]   (secret-named headers,
-                            also Authorization/Cookie; curl -u user:***)
+      -H "x-api-key: k"  -> ["-H", "x-api-key: ***"] (also -H"..." glued,
+                            --header=..., and a bare "X-Session: v")
+      -u user:pw         -> ["-u", "***"]           (also -uuser:pw, -b cookie)
     Matching is substring on the argument name (e.g. "monkey" would also
     match — over-redaction is the safe direction).
 
@@ -74,16 +101,24 @@ def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
     """
     out: list[str] = []
     redact_next = False
+    header_next = False
     prompt_next = False
-    userpass_next = False
     for a in argv:
         if redact_next:
             out.append("***")
             redact_next = False
             continue
-        if userpass_next:
-            out.append(_redact_userpass(a))
-            userpass_next = False
+        if header_next:
+            out.append(_redact_header(a))
+            header_next = False
+            continue
+        if a in _HEADER_FLAGS:
+            out.append(a)
+            header_next = True
+            continue
+        if a in _SECRET_VALUE_FLAGS:
+            out.append(a)
+            redact_next = True
             continue
         if prompt_next:
             prompt_next = False
@@ -95,38 +130,42 @@ def redact_argv(argv: list[str], redact_prompt: bool = False) -> list[str]:
                 out.append(a)
                 prompt_next = True
                 continue
-            eq_flag = next((f for f in PROMPT_FLAGS if a.startswith(f + "=")), None)
+            eq_flag = next((f for f in PROMPT_FLAGS if a.startswith(f + "=")),
+                           None)
             if eq_flag:
                 out.append(f"{eq_flag}={REDACTED_PROMPT}")
                 continue
-        if a in _SECRET_VALUE_FLAGS:
-            out.append(a)
-            redact_next = True
-            continue
-        if a in _USERPASS_FLAGS:
-            out.append(a)
-            userpass_next = True
-            continue
-        m = re.match(r"^(--user|--proxy-user)=(.*)$", a, re.DOTALL)
+        m = _GLUED_USER_RE.match(a)
         if m:
-            out.append(f"{m.group(1)}={_redact_userpass(m.group(2))}")
+            out.append(m.group(1) + "***")
             continue
-        m = _HEADER_FLAG_RE.match(a)
+        m = _GLUED_HEADER_RE.match(a)
         if m:
             out.append(m.group(1) + _redact_header(m.group(2)))
-            continue
-        if a != (h := _redact_header(a)):
-            out.append(h)
             continue
         m = _FLAG_EQ_RE.match(a)
         if m:
             prefix, name, value = m.groups()
-            out.append(f"{prefix}{name}=" + ("***" if _is_secret_name(name) else value))
+            if prefix + name in _HEADER_FLAGS:
+                value = _redact_header(value)
+            elif prefix + name in _SECRET_VALUE_FLAGS:
+                value = "***"
+            out.append(f"{prefix}{name}="
+                       + ("***" if _is_secret_name(name) else value))
             continue
         m = _BARE_EQ_RE.match(a)
         if m:
             name, value = m.groups()
-            out.append(f"{name}=" + ("***" if _is_secret_name(name) else value))
+            out.append(f"{name}="
+                       + ("***" if _is_secret_name(name) else value))
+            continue
+        m = _COLON_RE.match(a)
+        if m and _is_secret_name(m.group(1)):
+            out.append(f"{m.group(1)}:***")
+            continue
+        m = _HEADER_ARG_RE.match(a)
+        if m and _SECRET_HEADER_RE.search(m.group(1)):
+            out.append(_redact_header(a))
             continue
         m = _FLAG_RE.match(a)
         if m and _is_secret_name(m.group(2)):
@@ -183,6 +222,9 @@ def build_receipt(
     enforced_live: dict | None = None,
     breach_live: bool | None = None,
     price_assumed: bool = False,
+    culprit: dict | None = None,
+    agents: dict | None = None,
+    forecast: list | None = None,
 ) -> dict:
     warnings = list(warnings or [])
     if cost_usd is not None and not math.isfinite(cost_usd):
@@ -254,6 +296,16 @@ def build_receipt(
         # One line of advice printed under STOPPED (e.g. how to leave the
         # anomaly ratchet), or None.
         "hint": hint,
+        # Who used the tokens when subagents were started:
+        # {"text", "agent", "spawns", "agent_spawns", "token_share"}, else
+        # None. From the tokens each message reports and the agent type each
+        # spawn named; it is the agent's own report, not an audit.
+        "culprit": culprit,
+        # {agent: {"spawns", "tokens"}} for the busiest agents ("main" is
+        # the main conversation).
+        "agents": dict(agents or {}),
+        # The early-warning lines given during the run (see forecast.py).
+        "forecast": list(forecast or []),
     }
 
 
@@ -310,6 +362,9 @@ def format_human(receipt: dict) -> str:
         # run was over: nothing was stopped, and saying so would be a lie.
         verb = "EXCEEDED:" if receipt.get("breach_live") is False else "STOPPED: "
         lines.append(f"  {verb}  {receipt['breach_reason']}")
+        culprit = receipt.get("culprit")
+        if culprit and culprit.get("text"):
+            lines.append(f"  culprit:   {culprit['text']}")
         if receipt.get("hint"):
             lines.append(f"  hint:      {receipt['hint']}")
     elif receipt.get("agent_error"):
@@ -363,5 +418,12 @@ def prepare_receipt_path(path: str) -> None:
 
 
 def write_receipt(receipt: dict, path: str) -> None:
-    with open(path, "w", encoding="utf-8") as f:
+    # The command line (even redacted) and the session are private: 0600.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.chmod(path, 0o600)   # a file that already existed too
+    except OSError:
+        pass
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(_sanitize(receipt), f, indent=2, allow_nan=False)

@@ -35,9 +35,10 @@ class TestHeaderRedaction(unittest.TestCase):
 
     def test_curl_user_and_cookie_flags(self):
         self.assertEqual(
-            r(["curl", "-u", "bob:hunter2", "x"]), ["curl", "-u", "bob:***", "x"]
+            r(["curl", "-u", "bob:hunter2", "x"]), ["curl", "-u", "***", "x"]
         )
-        self.assertEqual(r(["curl", "--user=bob:hunter2"]), ["curl", "--user=bob:***"])
+        # 0.2.0 (feat/r10) redacts the whole user:password, user name included.
+        self.assertEqual(r(["curl", "--user=bob:hunter2"]), ["curl", "--user=***"])
         self.assertEqual(
             r(["curl", "--oauth2-bearer", "abc"]), ["curl", "--oauth2-bearer", "***"]
         )

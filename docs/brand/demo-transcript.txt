@@ -3,7 +3,7 @@
 
 [shortleash] guarding: python
 [shortleash] budget=$0.5
-[shortleash] pricing: built-in fallback table as of 2026-10-16 — verify against provider pricing
+[shortleash] pricing: built-in fallback table as of 2026-10-24 — verify against provider pricing
 {"type": "system", "subtype": "init", "model": "claude-sonnet-4-5"}
 {"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 1..."}], "usage": {"input_tokens": 15000, "output_tokens": 4500, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
 {"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on step 2..."}], "usage": {"input_tokens": 17250, "output_tokens": 5175, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}
@@ -15,7 +15,7 @@
   tokens:    95,550 (in=73,500 out=22,050 cache_r=0 cache_w=0)
   turns:     0   spawns: 0
   duration:  0.97s   exit: 124
-  pricing:   built-in fallback table as of 2026-10-16 — verify against provider pricing
+  pricing:   built-in fallback table as of 2026-10-24 — verify against provider pricing
   STOPPED:   budget exceeded: estimated $0.5513 > $0.50 cap
 ──────────────────────────────────────────────────
 
