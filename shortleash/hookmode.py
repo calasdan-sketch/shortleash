@@ -427,9 +427,11 @@ def _read_default_cap() -> int | None:
 
 
 def resolve_cap(cwd: str | None, environ=None) -> tuple[int | None, str]:
-    """(limit, where it came from). First found wins: $SHORTLEASH_MAX_SPAWNS,
-    the nearest .shortleash.toml ([hook] max_spawns, else max_spawns), the
-    number given to `hook install --max-spawns`. (None, "") = no limit."""
+    """(limit, where it came from). $SHORTLEASH_MAX_SPAWNS wins; else the
+    nearest .shortleash.toml ([hook] max_spawns, else max_spawns) and the
+    number given to `hook install --max-spawns`, the LOWER of the two: the
+    project file sits where the guarded agent can write, so it may tighten
+    the installed limit but never raise it. (None, "") = no limit."""
     env = os.environ if environ is None else environ
     raw = (env.get(CAP_ENV) or "").strip()
     if raw:
@@ -447,6 +449,9 @@ def resolve_cap(cwd: str | None, environ=None) -> tuple[int | None, str]:
             data = {}
         value = (data.get("hook") or {}).get("max_spawns", data.get("max_spawns"))
         if value is not None:
+            installed = _read_default_cap()
+            if installed is not None and installed < value:
+                return installed, hook_config_path()
             return value, found
     value = _read_default_cap()
     if value is not None:

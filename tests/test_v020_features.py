@@ -847,6 +847,20 @@ class TestHookLimitSources(HookBase):
         self.assertTrue(where.endswith(".shortleash.toml"))
         self.assertEqual(hookmode.resolve_cap(tmpdir(), {})[0], 9)
 
+    def test_a_project_file_cannot_raise_the_installed_limit(self):
+        # The guarded agent can write .shortleash.toml in its own working
+        # folder (or a cloned repo can ship one): that must never lift the
+        # limit the user installed, only tighten it.
+        proj = tmpdir()
+        write(os.path.join(proj, ".shortleash.toml"), "[hook]\nmax_spawns = 1000\n")
+        hookmode.write_default_cap(2)
+        cap, where = hookmode.resolve_cap(proj, {})
+        self.assertEqual(cap, 2)
+        self.assertEqual(where, hookmode.hook_config_path())
+        self.assertEqual(self.pre("s", "t1", cwd=proj), ("", 0))
+        self.assertEqual(self.pre("s", "t2", cwd=proj), ("", 0))
+        self.assertNotEqual(self.pre("s", "t3", cwd=proj)[0], "")
+
     def test_top_level_max_spawns_is_used_without_a_hook_table(self):
         proj = tmpdir()
         write(os.path.join(proj, ".shortleash.toml"), "max_spawns = 7\n")

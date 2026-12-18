@@ -160,7 +160,9 @@ absolute path of the `shortleash` console script; if that cannot be found it
 falls back to `python -I -m shortleash` with the absolute interpreter, and
 tells you, because that form only works while this Python can still import
 shortleash. The cap comes from `$SHORTLEASH_MAX_SPAWNS`, then `.shortleash.toml`
-(`[hook]` first), then what `install --max-spawns` saved.
+(`[hook]` first) or what `install --max-spawns` saved, whichever is
+lower: a project file can tighten the installed limit, never raise it (the
+agent itself can write that file).
 
 What hook mode **cannot** do:
 
